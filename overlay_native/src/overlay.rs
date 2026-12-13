@@ -1391,22 +1391,26 @@ impl Direct2DOverlay {
                 .unwrap_or_else(|| status.chars().count() as f32 * 13.0);
             let mut pill_w = (text_w + 40.0).clamp(160.0, (self.width - 28).max(160) as f32);
             let (mut top, mut bottom) = (12.0, 40.0);
-            if let Some((x, available)) = feedback.status_space(
-                (self.width, self.height), pill_w.ceil() as i32,
-            ) {
-                let left = x as f32;
+            {
+                let left = 14.0;
+                let available = feedback.status_width(pill_w.ceil() as i32);
                 if pill_w > available as f32 {
                     let key = if hidden_details > 0 { format!(" F8另{hidden_details}条") }
                         else if self.affix_details { " F8收起".into() }
                         else if affixes[0].is_some() { " F8对照".into() }
                         else { String::new() };
-                    let compact = feedback.comparison_status(
-                        available, affixes.map(|v| v.and_then(AffixView::item_power)), &key,
-                        affix_view.is_some_and(|v| v.choices.len() > 1),
-                    );
+                    let compact = if available < 120 {
+                        if feedback.cards.contains(&crate::affix::CardStatus::Reading) { "读取" } else { "对照" }.to_owned()
+                    } else {
+                        (top, bottom) = (4.0, 48.0);
+                        feedback.comparison_status(
+                            available, affixes.map(|v| v.and_then(AffixView::item_power)),
+                            if available >= 176 { &key } else { "" },
+                            available >= 176 && affix_view.is_some_and(|v| v.choices.len() > 1),
+                        )
+                    };
                     wide = compact.encode_utf16().collect();
                     pill_w = available as f32;
-                    (top, bottom) = (4.0, 48.0);
                 }
                 let pill_rect = D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
@@ -1801,14 +1805,24 @@ fn compact_comparison_status_fits_above_details() {
     unsafe {
         let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
         let font = hud_text_format(&factory).unwrap();
-        for w in [176, 182, 402] {
+        for label in ["读取", "对照"] {
+            let wide: Vec<_> = label.encode_utf16().collect();
+            let layout = factory.CreateTextLayout(&wide, &font, 28., 28.).unwrap();
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics).unwrap();
+            assert_eq!(metrics.lineCount, 1);
+            assert!(metrics.height <= 28. && metrics.width <= 28.);
+        }
+        for w in [120, 172, 176, 182, 402] {
             for status in [Reading, NoTarget, NoMatch, Unknown, MarkedOnly,
                 Matched { hits: 2, total: 4, uncertain: false },
                 Matched { hits: 2, total: 4, uncertain: true }]
             {
                 let f = Feedback { cards: [status; 2], ..Default::default() };
-                let text = f.comparison_status(w, [Some((850, 900)); 2], " F8另12条", true);
-                assert!(text.contains("焦点") && text.contains("已装") && text.contains("F8另12条"));
+                let key = if w >= 176 { " F8另12条" } else { "" };
+                let text = f.comparison_status(w, [Some((850, 900)); 2], key, w >= 176);
+                assert!(text.contains("焦点") && text.contains("已装"));
+                assert_eq!(text.contains("F8另12条"), w >= 176);
                 let wide: Vec<_> = text.encode_utf16().collect();
                 let layout = factory.CreateTextLayout(&wide, &font, (w - 18) as f32, 44.).unwrap();
                 let mut metrics = DWRITE_TEXT_METRICS::default();

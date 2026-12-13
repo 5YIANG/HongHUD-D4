@@ -38,6 +38,19 @@ pub(crate) struct ClassTracker {
 }
 
 impl ClassTracker {
+    pub(crate) fn interrupt_sampling(&mut self) {
+        // Never combine a partial vote from before Alt+Tab with a new frame.
+        self.candidate = None;
+        self.next_sample = None;
+        self.equipment_visible = false;
+    }
+
+    pub(crate) fn remember_panel(&mut self, scene: crate::scene::Scene) {
+        if self.confirmed().is_none() {
+            self.hud = crate::expertise::confirmed(None, scene);
+        }
+    }
+
     pub(crate) fn confirmed(&self) -> Option<CharacterClass> {
         self.weapon.or(self.hud)
     }
@@ -63,13 +76,14 @@ impl ClassTracker {
         if equipment {
             if let Some(class) = frame.weapon_layout() {
                 self.weapon = Some(class);
+                self.hud = None;
                 self.candidate = None;
+                return;
             }
         }
-        // Slot geometry is stronger evidence than the orb's changing hue.
-        // Only another layout, a character boundary or leaving the game can
-        // replace it. Skip the HUD scan entirely while it is authoritative.
-        if self.weapon.is_some() || !due {
+        // The same game window can load another character between samples.
+        // Recheck class-specific artwork even after a definitive slot layout.
+        if !due {
             return;
         }
         // A specific class skill is stronger evidence than an animated
@@ -78,6 +92,8 @@ impl ClassTracker {
         let observed = match self.actions.read(frame.pixels, frame.width, frame.height) {
             Vote::Skill(class) => Some(class),
             Vote::NoIcon => frame.class_tab().or_else(|| {
+                // Orb animation alone must never overturn slot geometry.
+                if self.weapon.is_some() { return None; }
                 frame.hud_center().and_then(|center| frame.resource_class(center))
             }),
             Vote::Conflict => {
@@ -88,11 +104,12 @@ impl ClassTracker {
         if let Some(class) = observed {
             // Two recent agreeing readings can span a briefly obscured orb.
             // An isolated color change must not clear the last confirmed class.
-            if self.hud == Some(class) {
+            if self.confirmed() == Some(class) {
                 self.candidate = None;
             } else if self.candidate.is_some_and(|(prior, seen)| {
                 prior == class && now.duration_since(seen) <= Duration::from_secs(1)
             }) {
+                self.weapon = None;
                 self.hud = Some(class);
                 self.candidate = None;
             } else {
@@ -410,7 +427,7 @@ impl<'a> ClassFrame<'a> {
     // the class emblem visible, even on an inactive tab.
     fn class_tab(self) -> Option<CharacterClass> {
         use CharacterClass::*;
-        if (self.width, self.height) != (2560, 1440) || !self.character_panel_visible() {
+        if self.width != 2560 || !matches!(self.height, 1351 | 1440) || !self.character_panel_visible() {
             return None;
         }
         // 13 by 14 samples, three pixels apart. Selected and inactive variants
@@ -423,14 +440,26 @@ impl<'a> ClassFrame<'a> {
             (Warlock, [0x000, 0x100, 0x008, 0x468, 0x7d0, 0x644, 0x454,
                        0x5fe, 0x102, 0x100, 0x510, 0x0a4, 0x028, 0x000]),
         ];
+        // Measured in maximized 2560x1351 client areas.
+        const WINDOWED: [(CharacterClass, [u16; 14]); 2] = [
+            (Barbarian, [0, 0x110, 0, 0x208, 0x444, 0x8e2, 0x7fc,
+                         0x3f8, 0x040, 0x0e0, 0x150, 0x1b0, 0x0a0, 0]),
+            (Warlock, [0, 0x110, 0, 0x444, 0x754, 0x2e8, 0x44c,
+                       0x5f4, 0x514, 0x514, 0x410, 0x208, 0, 0]),
+        ];
+        let (left, top, emblems) = if self.height == 1351 {
+            (2291, 16, &WINDOWED[..])
+        } else {
+            (2275, 18, &EMBLEMS[..])
+        };
         let mut rows = [0u16; 14];
         for (y, row) in rows.iter_mut().enumerate() {
-            let start = ((18 + y * 3) * self.width + 2275) * 4 + 1;
+            let start = ((top + y * 3) * self.width + left) * 4 + 1;
             for x in 0..13 {
                 *row |= u16::from(self.pixels[start + x * 12] > 98) << x;
             }
         }
-        EMBLEMS.iter().find_map(|&(class, expected)| {
+        emblems.iter().find_map(|&(class, expected)| {
             let distance: u32 = rows.iter().zip(expected).map(|(a, b)| (a ^ b).count_ones()).sum();
             (distance <= 6).then_some(class)
         })
@@ -442,7 +471,7 @@ impl<'a> ClassFrame<'a> {
         let x = self.width as f32 / self.scale - 21.0;
         // At native 1440p the old outer samples land one pixel outside
         // the curved left rim. Keep other layouts on their original offsets.
-        let rows = if (self.width, self.height) == (2560, 1440) {
+        let rows = if self.width == 2560 && matches!(self.height, 1351 | 1440) {
             [72.0, 74.0, 88.0]
         } else {
             [70.0, 74.0, 90.0]
@@ -647,24 +676,55 @@ mod tests {
     }
 
     #[test]
-    fn leaving_the_game_clears_class_even_when_the_window_handle_is_reused() {
+    fn focus_loss_preserves_class_but_discards_unconfirmed_votes() {
         use crate::{update_foreground, WindowTarget};
         let pixels = hud_with_orb([150, 62, 9]);
         let target = WindowTarget { hwnd: Default::default(), left: 0, top: 0, width: 2048, height: 1152 };
         let mut active = None;
         let mut class = ClassTracker::default();
-        assert!(update_foreground(&mut active, Some(target), &mut class));
+        assert!(update_foreground(&mut active, Some(target)));
         let frame = ClassFrame::new(&pixels, target.width, target.height).unwrap();
         let now = Instant::now();
         class.update(frame, now, false);
         class.update(frame, now + Duration::from_millis(150), false);
         assert_eq!(class.confirmed(), Some(Barbarian));
         let moved = WindowTarget { left: -2048, ..target };
-        assert!(!update_foreground(&mut active, Some(moved), &mut class));
+        assert!(!update_foreground(&mut active, Some(moved)));
         assert_eq!(class.confirmed(), Some(Barbarian));
-        assert!(update_foreground(&mut active, None, &mut class));
-        assert!(update_foreground(&mut active, Some(target), &mut class));
-        assert!(class.confirmed().is_none());
+        let blue = hud_with_orb([23, 72, 174]);
+        let next = ClassFrame::new(&blue, 2048, 1152).unwrap();
+        class.update(next, now + Duration::from_millis(300), false);
+        for surface in [None, Some(target)] {
+            assert!(update_foreground(&mut active, surface));
+            class.interrupt_sampling();
+            assert_eq!(class.confirmed(), Some(Barbarian));
+        }
+        let blank = vec![0; pixels.len()];
+        let covered = ClassFrame::new(&blank, 2048, 1152).unwrap();
+        class.update(covered, now + Duration::from_millis(420), false);
+        class.update(next, now + Duration::from_millis(540), false);
+        assert_eq!(class.confirmed(), Some(Barbarian));
+        class.update(next, now + Duration::from_millis(660), false);
+        assert_eq!(class.confirmed(), Some(Sorcerer));
+    }
+
+    #[test]
+    fn confirmed_panel_and_equipment_survive_a_capture_restart() {
+        use crate::scene::Scene;
+        let mut tracker = ClassTracker::default();
+        tracker.remember_panel(Scene::SoulShards);
+        tracker.interrupt_sampling();
+        tracker.remember_panel(Scene::Unknown);
+        assert_eq!(tracker.confirmed(), Some(Warlock));
+        let mut img = image::open("tests/fixtures/realms/realm-eternal-weapons.png").unwrap().into_rgba8();
+        for pixel in img.pixels_mut() { pixel.0.swap(0, 2); }
+        let frame = ClassFrame::new(img.as_raw(), img.width() as _, img.height() as _).unwrap();
+        let now = Instant::now();
+        tracker.update(frame, now, false);
+        tracker.interrupt_sampling();
+        assert_eq!(tracker.confirmed(), Some(Barbarian));
+        tracker.update(frame, now, true);
+        assert_eq!(tracker.confirmed(), None);
     }
 
     #[test]
@@ -698,6 +758,60 @@ mod tests {
             (9120, &flash, Some(Barbarian)), (9240, &old, Some(Barbarian)),
             (9360, &flash, Some(Barbarian)),
         ]);
+    }
+
+    #[test]
+    fn missed_lobby_rechecks_skills_and_emblem_after_equipment() {
+        let load = |file: &str| {
+            let mut img = image::open(format!("tests/fixtures/{file}.png")).unwrap().into_rgba8();
+            for p in img.pixels_mut() { p.0.swap(0, 2); }
+            img
+        };
+        let gear = load("realms/realm-eternal-weapons");
+        let gear = ClassFrame::new(gear.as_raw(), gear.width() as _, gear.height() as _).unwrap();
+        let now = Instant::now();
+        for (file, class) in [
+            ("class/eternal-warlock-tree", Warlock),
+            ("class/tab-paladin-tree", Paladin),
+            ("class/window-warlock", Warlock),
+        ] {
+            let next = load(file);
+            let next = ClassFrame::new(next.as_raw(), 2560, next.height() as usize).unwrap();
+            if file == "class/window-warlock" {
+                use crate::skill_progress::identity::{Reader, Vote};
+                assert_eq!(next.class_tab(), Some(Warlock));
+                assert_eq!(Reader::default().read(next.pixels, next.width, next.height), Vote::Skill(Warlock));
+                // Reuse one reader, with only the real action bars visible.
+                let mut old = load("class/window-tree");
+                let mut new = load(file);
+                for img in [&mut old, &mut new] {
+                    img.as_mut()[..1200 * 2560 * 4].fill(0);
+                }
+                let old = ClassFrame::new(old.as_raw(), 2560, 1351).unwrap();
+                let new = ClassFrame::new(new.as_raw(), 2560, 1351).unwrap();
+                let mut tracker = ClassTracker::default();
+                for (ms, frame, expected) in [
+                    (0, old, None), (110, old, Some(Barbarian)),
+                    (220, new, Some(Barbarian)), (330, new, Some(Warlock)),
+                    (440, old, Some(Warlock)), (550, old, Some(Barbarian)),
+                ] {
+                    tracker.update(frame, now + Duration::from_millis(ms), false);
+                    assert_eq!(tracker.confirmed(), expected, "windowed bar at {ms}");
+                }
+            }
+            let mut tracker = ClassTracker::default();
+            for (ms, frame, expected) in [
+                (0, gear, Barbarian),
+                (2000, next, Barbarian),
+                (2110, next, class),
+                (2300, gear, Barbarian),
+                (2500, next, Barbarian),
+                (2610, next, class),
+            ] {
+                tracker.update(frame, now + Duration::from_millis(ms), false);
+                assert_eq!(tracker.confirmed(), Some(expected), "{file} at {ms}");
+            }
+        }
     }
 
     #[test]

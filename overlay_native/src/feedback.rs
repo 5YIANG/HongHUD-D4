@@ -5,6 +5,22 @@ use crate::desktop_session::OverlayState;
 use crate::matcher::RectI;
 use crate::scene::Scene;
 
+pub(crate) fn status_visible(scene: Scene, enabled: bool) -> bool {
+    enabled && !scene.ends_character()
+}
+
+#[test]
+fn status_survives_empty_pages_without_enabling_marks() {
+    for scene in [Scene::Idle, Scene::Unknown, Scene::Equipment, Scene::Mercenary] {
+        assert!(status_visible(scene, true));
+        assert!(!status_visible(scene, false));
+        assert!(!Feedback::default().visible_in(scene, true, false));
+    }
+    for scene in [Scene::Disconnected, Scene::CharacterSelection] {
+        assert!(!status_visible(scene, true));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) struct Feedback {
     pub cards: [CardStatus; 2],
@@ -126,24 +142,12 @@ impl Feedback {
         })
     }
 
-    // The pale equipped strip sits above the rows, inside the upper HUD
-    // band. Prefer the left margin. On the other side reserve the middle
-    // for the stash tab controls. Never fall back on top of a known card.
-    pub fn status_space(self, screen: (i32, i32), pill: i32) -> Option<(i32, i32)> {
-        const MIN_COMPACT: i32 = 176;
-        let (width, height) = screen;
-        let default = Some((14, pill));
-        let Some((left, right, top, _)) = self.card_edges().filter(|_| self.bounds[1].is_some()) else {
-            return default;
+    // Keep the status in the client area's upper left even for tall comparisons.
+    pub fn status_width(self, pill: i32) -> i32 {
+        let Some((left, _, top, _)) = self.card_edges().filter(|_| self.bounds[1].is_some()) else {
+            return pill;
         };
-        if top >= 52 || left >= pill + 28 {
-            return default;
-        }
-        if left >= MIN_COMPACT + 28 {
-            return Some((14, left - 28));
-        }
-        let x = (right + 14).max(width / 2 + height / 6);
-        (width - x - 14 >= MIN_COMPACT).then_some((x, width - x - 14))
+        if top >= 52 { pill } else { pill.min((left - 20).max(46)) }
     }
 
     pub fn comparison_status(
@@ -382,25 +386,25 @@ mod tests {
         let card = |x, y, w| Some(RectI { x, y, w, h: 500 });
         // Archived 06 CPU crops. The pointer can remain on the opposite side.
         for (bounds, gutter) in [
-            ([card(430, 0, 213), card(210, 0, 217)], (14, 182)),
-            ([card(66, 15, 225), card(262, 19, 228)], (608, 402)),
+            ([card(430, 0, 213), card(210, 0, 217)], 190),
+            ([card(66, 15, 225), card(262, 19, 228)], 46),
         ] {
             let mut f = Feedback { bounds, cards: [Reading, NoMatch], ..Default::default() };
-            let (x, w) = f.status_space((1024, 576), 500).unwrap();
-            assert_eq!((x, w), gutter);
-            assert!(!f.overlaps(RectI { x, y: 4, w, h: 44 }));
+            let w = f.status_width(500);
+            assert_eq!(w, gutter);
+            assert!(!f.overlaps(RectI { x: 14, y: 4, w, h: 44 }));
             assert_eq!(f.comparison_status(w, [None; 2], "", false), "焦点 读取中\n已装 无命中");
             f.cards = [Unknown, NoTarget];
             assert_eq!(f.comparison_status(w, [None; 2], "", false), "焦点 无法判断\n已装 无目标");
             f.bounds[1] = None;
-            assert_eq!(f.status_space((1024, 576), 500), Some((14, 500)));
+            assert_eq!(f.status_width(500), 500);
         }
         for (x, y) in [(100, 90), (720, 0)] {
             let f = Feedback { bounds: [card(x, y, 260), card(x + 270, y, 260)], ..Default::default() };
-            assert_eq!(f.status_space((2560, 1440), 500), Some((14, 500)));
+            assert_eq!(f.status_width(500), 500);
         }
         let f = Feedback { bounds: [card(192, 0, 325), card(518, 0, 325)], ..Default::default() };
-        assert_eq!(f.status_space((1024, 576), 500), None);
+        assert_eq!(f.status_width(500), 172);
     }
 
     #[test]

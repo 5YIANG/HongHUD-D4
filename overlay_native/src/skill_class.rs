@@ -69,6 +69,7 @@ impl Slot {
         // The strokes are a pixel apart. Scaling and rounding the 1440p
         // positions misses them at 1600p.
         let (top, shadow, trough, end, gap) = match frame.height {
+            1351 => (1210, 1216, 1291, 1295, 1296),
             1440 => (1290, 1295, 1377, 1380, 1382),
             1600 => (1434, 1439, 1531, 1534, 1535),
             _ => return None,
@@ -145,7 +146,7 @@ impl Reader {
     pub(crate) fn read(&mut self, pixels: &[u8], width: usize, height: usize) -> Vote {
         // Confirmed centered Simplified Chinese mouse layout only. Other
         // layouts keep the existing weapon-slot and resource detectors.
-        if width != 2560 || !matches!(height, 1440 | 1600) || pixels.len() != width * height * 4 {
+        if width != 2560 || !matches!(height, 1351 | 1440 | 1600) || pixels.len() != width * height * 4 {
             return Vote::NoIcon;
         }
         let f = RimFrame {

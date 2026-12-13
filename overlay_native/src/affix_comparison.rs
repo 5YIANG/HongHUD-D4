@@ -718,10 +718,12 @@ mod tests {
         let targets = &build.variants[selection.variant].gear_affixes;
         let mut scanner = AffixScanner::new(Path::new("../data"), false);
         scanner.set_build(&build, build.core_affixes.clone());
-        for (file, cursor) in [("chest-leg.png", 1945), ("chest-rare.png", 2018)] {
+        for (file, cursor) in [("chest-leg.png", 1945), ("chest-rare.png", 2018), ("window-gear.png", 1916)] {
             scanner.clear();
             let before = scanner.scans_started();
-            let mut image = image::open(root.join(file)).unwrap().into_rgba8();
+            let windowed = file == "window-gear.png";
+            let path = if windowed { Path::new("tests/fixtures/class").join(file) } else { root.join(file) };
+            let mut image = image::open(path).unwrap().into_rgba8();
             for pixel in image.pixels_mut() {
                 pixel.0.swap(0, 2);
             }
@@ -729,7 +731,7 @@ mod tests {
             loop {
                 scanner.update(
                     image.as_raw(),
-                    (2560, 1440),
+                    (image.width() as usize, image.height() as usize),
                     targets,
                     true,
                     cursor,
@@ -744,6 +746,11 @@ mod tests {
                         equipped.stats,
                         start.elapsed().as_secs_f64() * 1000.
                     );
+                    if windowed {
+                        assert_eq!(details, ["词条变化 · 焦点相比已装", "增加 1  怒气回复", "增加 83  点力量"]);
+                        assert_eq!(scanner.scans_started() - before, 2);
+                        break;
+                    }
                     let expected: &[&str] = if file == "chest-leg.png" {
                         &[
                             "词条变化 · 焦点相比已装",

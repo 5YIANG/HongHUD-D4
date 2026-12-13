@@ -306,6 +306,72 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_a_board_without_class_cues_keeps_the_confirmed_class() {
+        use crate::character_class::{CharacterClass, ClassTracker};
+        use std::time::{Duration, Instant};
+        let mut pixels = image::open("tests/fixtures/class/window-board.png")
+            .unwrap().into_rgba8().into_raw();
+        for pixel in pixels.chunks_exact_mut(4) { pixel.swap(0, 2); }
+        let mut tracker = ClassTracker::default();
+        let now = Instant::now();
+        let frame = ClassFrame::new(&pixels, 2560, 1351).unwrap();
+        for ms in [0, 120] {
+            tracker.update(frame, now + Duration::from_millis(ms), false);
+        }
+        assert_eq!(tracker.confirmed(), Some(CharacterClass::Barbarian));
+        tracker.interrupt_sampling();
+        // Keep the actual Paragon tab but cover the class emblem and action bar.
+        pixels[..2560 * 64 * 4].fill(0);
+        pixels[2560 * 1200 * 4..].fill(0);
+        let scene = classify_pixels(&pixels, 2560, 1351);
+        assert!(matches!(scene, Scene::Paragon(_)));
+        let frame = ClassFrame::new(&pixels, 2560, 1351).unwrap();
+        let mut cold = ClassTracker::default();
+        for ms in [60000, 60120] {
+            for t in [&mut tracker, &mut cold] {
+                t.update(frame, now + Duration::from_millis(ms), false);
+                t.remember_panel(scene);
+            }
+        }
+        assert_eq!(cold.confirmed(), None);
+        assert_eq!(tracker.confirmed(), Some(CharacterClass::Barbarian));
+    }
+
+    #[test]
+    fn maximized_client_identifies_panels_on_cold_start() {
+        use crate::character_class::{CharacterClass, ClassTracker};
+        use std::time::{Duration, Instant};
+        for name in ["gear", "tree", "board"] {
+            let mut pixels = image::open(format!("tests/fixtures/class/window-{name}.png"))
+                .unwrap().into_rgba8().into_raw();
+            for pixel in pixels.chunks_exact_mut(4) { pixel.swap(0, 2); }
+            let frame = ClassFrame::new(&pixels, 2560, 1351).unwrap();
+            let scene = classify_pixels(&pixels, 2560, 1351);
+            if name == "gear" {
+                let cards = crate::affix_card::CardLocator::default()
+                    .find::<false>(&pixels, (2560, 1351), 1916).expect("hovered pants");
+                let equipped = cards.equipped.expect("equipped pants");
+                assert!(equipped.x < 900 && cards.hovered.x > 1300, "{cards:?}");
+            }
+            assert!(matches!((name, scene),
+                ("gear", Scene::Equipment) |
+                ("tree", Scene::SkillTree(ViewKind::Panel)) |
+                ("board", Scene::Paragon(_))
+            ), "{name}: {scene:?}");
+            let mut tracker = ClassTracker::default();
+            let now = Instant::now();
+            tracker.update(frame, now, false);
+            tracker.update(frame, now + Duration::from_millis(110), false);
+            assert_eq!(tracker.confirmed(), Some(CharacterClass::Barbarian), "{name}");
+            if name == "tree" {
+                use crate::skill_progress::identity::{Reader, Vote};
+                assert_eq!(Reader::default().read(&pixels, 2560, 1351),
+                    Vote::Skill(CharacterClass::Barbarian));
+            }
+        }
+    }
+
+    #[test]
     fn contradictory_evidence_revokes_publication_without_waiting_for_a_second_frame() {
         for next in [Scene::Unknown, Scene::Idle, Scene::CharacterSelection, Scene::Disconnected, Scene::SkillTree(ViewKind::Panel)] {
             let mut tracker = SceneTracker::default();

@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+    BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
     SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, SRCCOPY,
 };
 use windows::Win32::System::WinRT::Direct3D11::{
@@ -26,7 +26,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW, IsWindow,
+    GetClientRect, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW, IsWindow,
     SM_CXSCREEN, SM_CYSCREEN,
 };
 
@@ -222,7 +222,48 @@ pub fn get_mouse_state() -> (i32, i32, bool) {
     }
 }
 
-/// If Diablo IV is currently the foreground window, return its HWND and screen rect.
+fn client_offset(target: WindowTarget, size: (usize, usize), outer: RECT) -> Option<(usize, usize)> {
+    if (outer.right - outer.left, outer.bottom - outer.top) != (size.0 as i32, size.1 as i32) {
+        return None;
+    }
+    let x = usize::try_from(target.left - outer.left).ok()?;
+    let y = usize::try_from(target.top - outer.top).ok()?;
+    (x + target.width <= size.0 && y + target.height <= size.1).then_some((x, y))
+}
+
+fn capture_origin(target: WindowTarget, size: (usize, usize)) -> Option<(usize, usize)> {
+    if size == (target.width, target.height) {
+        return Some((0, 0));
+    }
+    let mut outer = RECT::default();
+    unsafe {
+        if DwmGetWindowAttribute(
+            target.hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut outer as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        ).is_ok() {
+            if let Some(offset) = client_offset(target, size, outer) {
+                return Some(offset);
+            }
+        }
+        GetWindowRect(target.hwnd, &mut outer).ok()?;
+    }
+    client_offset(target, size, outer)
+}
+
+#[test]
+fn wgc_client_coordinates_exclude_chrome_and_reject_stale_frames() {
+    let target = WindowTarget { hwnd: HWND::default(), left: 0, top: 38, width: 2560, height: 1351 };
+    let outer = RECT { left: -1, top: 0, right: 2561, bottom: 1390 };
+    assert_eq!(client_offset(target, (2562, 1390), outer), Some((1, 38)));
+    assert_eq!(client_offset(target, (2560, 1440), outer), None);
+    assert_eq!(client_offset(WindowTarget { top: 40, ..target }, (2562, 1390), outer), None);
+    let full = WindowTarget { top: 0, height: 1440, ..target };
+    assert_eq!(capture_origin(full, (2560, 1440)), Some((0, 0)));
+}
+
+/// Mouse, GDI, overlay and analysis all use the game's client rectangle.
 pub fn get_foreground_diablo() -> Option<WindowTarget> {
     unsafe {
         let hwnd: HWND = GetForegroundWindow();
@@ -239,13 +280,9 @@ pub fn get_foreground_diablo() -> Option<WindowTarget> {
             return None;
         }
         let mut r = RECT::default();
-        let bounds = DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_EXTENDED_FRAME_BOUNDS,
-            (&mut r as *mut RECT).cast(),
-            std::mem::size_of::<RECT>() as u32,
-        );
-        if bounds.is_err() && GetWindowRect(hwnd, &mut r).is_err() {
+        let mut origin = POINT::default();
+        GetClientRect(hwnd, &mut r).ok()?;
+        if !ClientToScreen(hwnd, &mut origin).as_bool() {
             return None;
         }
         let w = r.right - r.left;
@@ -255,8 +292,8 @@ pub fn get_foreground_diablo() -> Option<WindowTarget> {
         }
         Some(WindowTarget {
             hwnd,
-            left: r.left,
-            top: r.top,
+            left: origin.x,
+            top: origin.y,
             width: w as usize,
             height: h as usize,
         })
@@ -380,7 +417,7 @@ impl WgcWindowBackend {
         Ok(frame)
     }
 
-    fn grab(&mut self, out_bgra: &mut Vec<u8>) -> CaptureStatus {
+    fn grab(&mut self, target: WindowTarget, out_bgra: &mut Vec<u8>) -> CaptureStatus {
         let frame = match self.drain_latest_frame() {
             Ok(frame) => frame,
             Err(status) => return status,
@@ -408,6 +445,10 @@ impl WgcWindowBackend {
                 return CaptureStatus::Unchanged;
             }
 
+            let Some((left, top)) = capture_origin(target, (fw, fh)) else {
+                let _ = frame.Close();
+                return CaptureStatus::Unchanged;
+            };
             if self.staging_full.is_none() {
                 let mut sdesc = desc;
                 sdesc.Usage = D3D11_USAGE_STAGING;
@@ -440,15 +481,16 @@ impl WgcWindowBackend {
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .is_ok();
             if ok {
-                let row_bytes = self.width * 4;
-                let total = row_bytes * self.height;
+                let row_bytes = target.width * 4;
+                let total = row_bytes * target.height;
                 if out_bgra.len() != total {
                     out_bgra.resize(total, 0);
                 }
                 let pitch = mapped.RowPitch as usize;
                 let src_ptr = mapped.pData as *const u8;
-                for y in 0..self.height {
-                    let src_slice = std::slice::from_raw_parts(src_ptr.add(y * pitch), row_bytes);
+                for y in 0..target.height {
+                    let offset = (top + y) * pitch + left * 4;
+                    let src_slice = std::slice::from_raw_parts(src_ptr.add(offset), row_bytes);
                     out_bgra[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src_slice);
                 }
                 self.ctx.Unmap(staging, 0);
@@ -884,9 +926,11 @@ impl ScreenCapturer {
     }
 
     pub fn grab(&mut self, out_bgra: &mut Vec<u8>) -> CaptureStatus {
-        if let Some(w) = &mut self.wgc {
-            let status = w.grab(out_bgra);
-            (self.width, self.height) = (w.width, w.height);
+        if let (Some(w), Some(target)) = (&mut self.wgc, self.target) {
+            let status = w.grab(target, out_bgra);
+            if matches!(status, CaptureStatus::NewFrame) {
+                (self.width, self.height) = (target.width, target.height);
+            }
             return status;
         }
         if let (Some(gdi), Some(target)) = (&self.gdi, self.target) {
