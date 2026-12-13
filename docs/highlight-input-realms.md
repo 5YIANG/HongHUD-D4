@@ -1,10 +1,12 @@
 # 赛季、非赛季与手柄验收
 
+> **2026-12-13 更新** · 当前版本切窗保留已确认职业，重新定位页面。新职业可通过技能或徽记复核。已识别的选角和断线场景仍清空职业。具体范围见[窗口徽记](#右侧职业徽记与窗口切换)与[普通窗口技能栏](#普通窗口技能栏和切窗)。
+
 2026-12-12 新增验收范围。保留总清单 04、06–12、14、15 的依赖。每次验收记下角色所在领域、职业、实际画面输入布局、分辨率、攻略与变体、结果及证据。不能从公开攻略的赛季号推断当前角色属于哪个领域，也不能从系统检测到手柄推断游戏已经切成手柄界面。
 
 | 实机组合 | 当前证据 | 待验 |
 | --- | --- | --- |
-| 赛季 × 键鼠 | [战争计划](highlight-warplan.md)、[装备与符文](highlight-socket-cards.md)、[专精](highlight-class-mechanics.md)、[重连](#断线弹窗与返回赛季)，简中 2560×1440 | 赛季专属入口、其他职业及常驻功能逐项对照 |
+| 赛季 × 键鼠 | [战争计划](highlight-warplan.md)、[装备与符文](highlight-socket-cards.md)、[专精](highlight-class-mechanics.md)、[重连](#断线弹窗与返回赛季)，简中 2560×1440。另验[窗口和无边框职业识别](#右侧职业徽记与窗口切换) | 赛季专属入口、其他职业及常驻功能逐项对照 |
 | 非赛季 × 键鼠 | [永恒同职业与地图](#赛季独狼切到永恒)、[装备](highlight-equipment.md)、[专精](highlight-class-mechanics.md)、[巅峰](highlight-paragon-preview.md)、[佣兵](highlight-mercenary.md)，简中 2560×1440 | 直接换号复验、异职业、常驻页与赛季差异 |
 | 赛季 × 手柄 | 待补 | 实体手柄导航、长按连移、切换比较、换页、切回鼠标 |
 | 非赛季 × 手柄 | 待补 | 同一操作链，另查缺页时索引偏移及误亮 |
@@ -17,7 +19,7 @@ Windows 设备枚举显示 Xbox Wireless Controller、Xbox 控制器与 XINPUT �
 - [ ] 07、10–12。切页签、切分支、拖动或缩放、打开与关掉提示，核对导航焦点、专精、技能栏、盘门、点数及手柄按键栏是否被遮挡。
 - [ ] 05、15。手柄切键鼠再切回，全程核对悬浮层显示、F8 / F9 的可用性、角色切换和切出恢复。按 02 单独统计两种布局的慢事件和误亮。
 
-现有[手柄背包](../overlay_native/tests/fixtures/controller-inventory.jpg)、[手柄仓库](../overlay_native/tests/fixtures/controller-stash.jpg)和[幽暗之城回放](highlight-warplan.md)只支持对应画面与已验坐标，旧图的角色领域未核实。实机项继续保留空框。
+现有[手柄背包](../overlay_native/tests/fixtures/controller-inventory.jpg)、[手柄仓库](../overlay_native/tests/fixtures/controller-stash.jpg)和[战争计划手柄回放](highlight-warplan.md#手柄右侧树平移复核)只支持对应画面与已验坐标，旧图的角色领域未核实。实机项继续保留空框。
 
 ### 新页切换回归
 
@@ -126,7 +128,7 @@ node --test scripts/check-skill-icons.test.cjs
 
 无参仅核对模板及跨职业相似度。有参另查 01 原始 `dirs.json`。两项测试均通过，覆盖重复基础编号、相同像素、纯色图、错职业、修饰跨职业借用。实机底栏分数另取本机 WGC 帧，不由目录脚本推断。
 
-[48 个位置的独立测量](../overlay_native/tests/skill-icon-scores.csv)保留头两名及最相似的其他职业。实际[职业识别](../overlay_native/src/skill_class.rs)只启用经验证的简中 2560×1440 居中键鼠布局。逐格先查上框和下框的明暗边线，再以 9 个偏移对照全库，相关系数至少 0.72 且领先不同图标至少 0.10。不同格指向不同职业时本次不投票。仅一格可信也可独立投票，不要求技能属于已加载攻略。没有合格图标时仍可用资源球。100 ms 内不重复采样，1 秒内两次职业一致才确认。装备布局已确认时跳过技能和球色，选角、断线和离开游戏重置。判断具体绑定仍需至少三种技能，判断未装仍需读全六格。
+[48 个位置的独立测量](../overlay_native/tests/skill-icon-scores.csv)保留头两名及最相似的其他职业。该轮的[职业识别](../overlay_native/src/skill_class.rs)只启用经验证的简中 2560×1440 居中键鼠布局。逐格先查上框和下框的明暗边线，再以 9 个偏移对照全库，相关系数至少 0.72 且领先不同图标至少 0.10。不同格指向不同职业时本次不投票。仅一格可信也可独立投票，不要求技能属于已加载攻略。没有合格图标时仍可用资源球。100 ms 内不重复采样，1 秒内两次职业一致才确认。装备布局已确认时跳过技能和球色，选角、断线和离开游戏重置。判断具体绑定仍需至少三种技能，判断未装仍需读全六格。
 
 赛季与永恒的分配页、永恒技能树初始和平移页各保留一格，轮流留下六个位置，共 24/24 确认野蛮人，另 24 次去下框、24 次去图标均不采信。八职业 194 个合成单图均归属正确，混合最相似两图、同帧跨职业冲突均不用于定职业。地图和断线无投票。release 职业、场景共 24 项通过，另跑一次计时。逐格缓存 70×70 BGRA 共至多 117,600 字节的图像，复用前仍查本帧边框及完整采样区域，不增加 OCR。
 
@@ -170,7 +172,36 @@ cargo test --release --locked --offline --manifest-path overlay_native/Cargo.tom
 
 2026-12-12，永恒等级 60 圣骑士，简中键鼠 2560×1440。原版在誓约页新启动 26c7 第 1 套，停留后职业仍空。打开背包仍空，关背包露出双球才确认圣骑士。保持原来的空技能栏、装备、73 个可用技能点和誓约，未重绑技能。
 
-保留单图标直接投票及跨职业冲突拒绝规则。无技能票时检查角色页的关闭按钮与顶部职业图案，再回退到原资源球判断。原关闭按钮在该分辨率的两个左缘采样落到弧线外，现移至 y=90、110 像素。职业图案用 13×14 点，起点 (2275,18)，间距 3，绿通道大于 98 为亮。实拍野蛮人、术士、圣骑士的三组图案两两差 46、52、52 点，选中和未选中差 0–5 点，允许至多 6 点，仍要求至少间隔 100 ms 的两次观察。未验证职业、其他分辨率和手柄不套用此规则。
+以下为第一阶段徽记算法，后续已改用[相对位置与亮度差](#右侧职业徽记与窗口切换)。当时保留单图标直接投票及跨职业冲突拒绝规则。无技能票时检查角色页的关闭按钮与顶部职业图案，再回退到原资源球判断。原关闭按钮在该分辨率的两个左缘采样落到弧线外，现移至 y=90、110 像素。职业图案用 13×14 点，起点 (2275,18)，间距 3，绿通道大于 98 为亮。实拍野蛮人、术士、圣骑士的三组图案两两差 46、52、52 点，选中和未选中差 0–5 点，允许至多 6 点，仍要求至少间隔 100 ms 的两次观察。未验证职业、其他分辨率和手柄不套用此规则。
 
 - [空栏技能树](../overlay_native/tests/fixtures/class/tab-paladin-tree.png)、[誓约页](../overlay_native/tests/fixtures/class/tab-paladin-oath-full.png)、[背包](../overlay_native/tests/fixtures/class/tab-paladin-bag.png)及[城镇双球](../overlay_native/tests/fixtures/class/tab-paladin-orbs.png)分别从零状态回放。另验野蛮人、术士各两页。只保留页签、关闭钮或底栏的必要区域。遮掉图案中段或关闭钮不投票，换号即清。沿用上节调试版命令，不含计时的 27 项通过。
-- 17:31–17:32 release 实机，游戏重新获得前台时已在圣骑士背包，状态从 `waiting_game`、职业空，恢复为 `Paladin / waiting_equipment`。隔离会话 26c7 第 1 套→25BM 第 3 套→26c7 第 1 套，依次等待悬停、职业不符、等待悬停。切出游戏职业清空。此项不证明圣骑士单技能实机识别，六格全空也不能证明技能未学。
+- 17:31–17:32 release 实机，游戏重新获得前台时已在圣骑士背包，状态从 `waiting_game`、职业空，恢复为 `Paladin / waiting_equipment`。隔离会话 26c7 第 1 套→25BM 第 3 套→26c7 第 1 套，依次等待悬停、职业不符、等待悬停。当时切出游戏职业清空，现已[改为保留已确认职业](#普通窗口技能栏和切窗)。此项不证明圣骑士单技能实机识别，六格全空也不能证明技能未学。
+
+## 右侧职业徽记与窗口切换
+
+2026-12-13，第二阶段，简中键鼠、赛季独狼野蛮人，系统 120 DPI。原来只有 2560×1351 和 2560×1440 能读取职业徽记。现在从客户区右缘按高度映射 13×14 个采样点，以笔画和背景的绿色通道均值差识别野蛮人、术士、圣骑士，差值至少 49，领先至少 20。低于 900 像素高不投徽记票。关闭按钮的上下弧各允许两行取样，每条弧最多一票。
+
+- 实机 WGC 背包页，初测 2560×1351 三帧命中。最终版本用 Alt+Enter 在 2542×1333 → 2560×1440 无边框 → 2542×1333 往返，每次独立冷启动，三次各连续三帧徽记和最终职业均为 Barbarian。只验证识别，未测浮层绘制和跨屏 DPI 变化。
+- 早期两次返回普通窗口各 20 秒没有读数。“活动”提示遮住关闭按钮，移到空格恢复。[被遮挡](../overlay_native/tests/fixtures/class/restored-covered.png)与[移开后](../overlay_native/tests/fixtures/class/restored-tab.png)只保留徽记和关闭按钮区域。回放 restored_window_requires_an_unobstructed_panel 验证遮挡冷启动未知、移开两次确认、再次遮挡保留职业。
+- right_anchored_tabs_survive_client_resize 用五张实图的右上角缩放成 1600×900、1920×1080、1920×1200、3440×1440、3840×2160，25 个正例和 25 个遮挡反例通过。初版只用内弧导致技能树面板回归，兼容外弧后悬浮层 release 286 通过、87 忽略。缩放回放不等于这些分辨率的游戏实测。
+
+在游戏前台打开角色页，按当前角色设置期望值，单独复测。
+
+```powershell
+$env:HONGHUD_EXPECT_CLASS='Barbarian'
+cargo test --offline --locked --release --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- live_client_emblem --ignored --nocapture
+```
+
+## 普通窗口技能栏和切窗
+
+2026-12-13，简中键鼠、赛季独狼野蛮人、WGC 2542×1333、120 DPI。关背包回城后原读取器直接返回 NoIcon。保留三组实测高度的边框位置，其他 900–2160 高的横向客户区按底部和水平中点定位，在预计行附近查明暗相间的边框，复用原图标库和置信度判断。尺寸变化时图标缓存失效。只支持居中键鼠栏，不推断手柄或左对齐布局。
+
+- [本机留样](../overlay_native/tests/fixtures/class/restored-bar.png)仅保留技能栏。restored_bar_identifies_without_panel_or_globe 在原宽、居中移到 1920 和 3440 宽时读到野蛮人，分别遮掉上下边框后无投票。两种改宽只计回放。
+- 关闭背包后用下方测试启动，在三次读数后切到战网再切回。debug、release 各一次，每次六帧技能图标均为 Barbarian。跟踪器首帧未知，第二帧起确认。后台保留已确认职业，释放采集，重建后首帧仍为野蛮人。此处验证实际前后台切换及识别器，不覆盖桌面端状态同步、浮层撤销和换角色。release 默认 287 通过、88 忽略。
+
+```powershell
+$env:HONGHUD_EXPECT_CLASS='Barbarian'
+$env:HONGHUD_TEST_REFOCUS='1'
+cargo test --offline --locked --release --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- live_client_bar --ignored --nocapture
+Remove-Item Env:HONGHUD_TEST_REFOCUS
+```

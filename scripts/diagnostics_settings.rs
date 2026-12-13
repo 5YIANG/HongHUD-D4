@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SETTINGS_FILE: &str = "settings.json";
+pub const DETAILS_KEY: &str = "always_show_affix_details";
 pub const ENABLED_KEY: &str = "perf_telemetry";
 pub const MAX_MB_KEY: &str = "diagnostics_max_mb";
 pub const DEFAULT_MAX_MB: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
+    pub always_show_details: bool,
     pub preference: Option<bool>,
     pub max_mb: usize,
 }
@@ -18,6 +20,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            always_show_details: false,
             preference: None,
             max_mb: DEFAULT_MAX_MB,
         }
@@ -27,6 +30,7 @@ impl Default for Settings {
 impl Settings {
     pub fn from_document(document: &Value) -> Self {
         Self {
+            always_show_details: document[DETAILS_KEY].as_bool().unwrap_or(false),
             preference: document[ENABLED_KEY].as_bool(),
             max_mb: valid_max_mb(&document[MAX_MB_KEY]).unwrap_or(DEFAULT_MAX_MB),
         }

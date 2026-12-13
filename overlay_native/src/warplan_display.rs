@@ -31,6 +31,7 @@ impl WarplanView {
             && self.available == other.available
             && self.located == other.located
             && self.has_targets == other.has_targets
+            && self.omitted == other.omitted
             && self.marks.len() == other.marks.len()
             && self.marks.iter().zip(&other.marks).all(|(a, b)| {
                 a.id == b.id
@@ -67,10 +68,12 @@ impl WarplanView {
         if let Some(points) = self.available {
             line.push_str(&format!(" · 可用 {points} 点"));
         }
-        if !self.has_targets {
-            line.push_str(" · 未确认本分支目标");
+        if self.omitted {
+            line.push_str(" · 当前攻略变体未提供本分支加点");
+        } else if !self.has_targets {
+            line.push_str(" · 当前方案无可确认的分支目标");
         } else if !self.located {
-            line.push_str(" · 请露出起点与两侧节点");
+            line.push_str(" · 请露出更多分支节点");
         } else if self.marks.is_empty() {
             line.push_str(" · 当前区域未找到目标");
         } else {

@@ -1,5 +1,7 @@
 # 08 · 装备、双卡与整包浏览
 
+> **2026-12-13 更新** · [铁匠生命上限减少 388](#铁匠小字的第二行损失)已通过原图回放，尚未在游戏中复现同款胸甲。下文早期记录的漏读描述对应修复前版本。整包响应和其他未通过项见[总清单](highlight-roadmap.md)。
+
 ## 手柄仓库双剑
 
 2026-12-12。沿用 [02 的 8 个用例、12 侧标注](../overlay_native/tests/equipment-baseline.json)，不改目标、时间窗和顺序。先用独立生成的低清中文标题及 11 种公开伤害增倍词缀复现 OCR 错字，固定代码后跑保留集。装备类型和单双手须完整，伤害类别可缺括号。乘法词缀的附加纠错只接受乘号、数字、百分号齐全且唯一的目录候选。损失区、错槽和歧义不作命中。
@@ -419,3 +421,20 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bi
 2026-12-12 对照目录 74415，通用冷却缩减 `S04_CooldownReductionCDR` 和 `X2_Transfiguration_CooldownReductionCDR` 的范围分别为 5.0–8.0% 与 6.0–8.0%，回火 `Tempered_Generic_CDR_Tier3` 为 3.0–6.0%。护符实读 14.0% [5.0–8.0]%，戒指实读 8.0% [6.0–8.0]%。完整通用名、单位和区间一致时排除只要求回火的目标。缺区间、技能专属冷却及来源无法区分时保持待核，不能从数值超过上限推出强化次数。
 
 对四张永恒术士 WGC（王冠、护符、戒指、聚能器）逐张跑全部 55 套，逐项比较 182 个有首选目标的结果，护符 y=504 撤回 12 次，戒指 y=609 撤回 7 次。目标、标签及其他行均未变。例 25xA 第 4 套对八重神像只保留 y=467，26c7 第 1 套对该戒指从只亮 y=609 改成零行。两卡沿用 `tests/fixtures/gems/we-{amulet,ring}.png`。按上节同一环境运行 `affix::traits:: wrapped_unique --include-ignored --test-threads=1` 通过 18 项。
+
+## 铁匠小字的第二行损失
+
+2026-12-13，第二阶段。对[铁匠保留图](../overlay_native/tests/fixtures/blacksmith-compare.jpg)重新跟踪，CPU ORT 已认出“·+388生命上限”，已装卡有完整区间且数值为 388。焦点卡第二行 81×13 像素，原红色判定要求至少 6 个亮红点，图中只有 3 个。此图已用于诊断，后续按回归样本管理。
+
+仅在损失标题后、上一条目标损失已通过原红色检查、两行相邻且左对齐的情况下，对高 8–16 像素的小字补查。行内排除上下边缘，要求亮红点和饱和红色笔画同时存在，笔画横跨三个区段、有足够行数和总量。保持同目标、唯一、另一侧缺项、已装侧区间和数值完全一致等条件。不改 OCR、普通词条高亮和首行阈值。
+
+- 修前缺生命 388，修后 debug、release 均为 missing loss rows=[]。强制核对怒气回复 +1、护甲 −382、全抗 −216、生命 −388，不能缺项或重复。反例含只有弱红、灰字、局部红点、横线、截断缓冲区。
+- 102 侧缩放回放仍为 115/119 行、51/51 损失候选、50/51 双侧确认。1024 宽 Triangle 稀有胸甲的已装侧怒气回复区间仍不完整。25BM 第 5 套传奇胸甲、稀有胸甲、窗口裤子均各两次扫描，三组差值通过。
+- 本次实机为赛季野蛮人背包，简中键鼠、2542×1333。用临时 debug 采集测试将当前双卡送入 AffixScanner 和 append_comparison，25BM 第 5 套，食尸鬼板甲胸对广袤胃衣，怒气回复减少 3、全抗减少 277，和屏幕一致。未复现实机同一件铁匠 388 胸甲，未测 F8 绘制。调试采集启动到双卡齐约 890 ms，不能作为 release 悬停延迟。
+- [两轮静态计时](../overlay_native/tests/phase2-equipment-runs.jsonl)各 12 侧、27/27 行、3/3 错槽，无额外行、超时和闪烁。冷 P95 326.813 / 342.980 ms，热 P95 393.079 / 387.867 ms。每轮六个热侧有两个超过 300 ms。手柄背包已装侧排队 146.242 / 142.508 ms，手柄仓库已装侧 100.360 / 99.237 ms，均为回放。尚无实机加速结论。
+- 悬浮层 release 首轮后台线程测试在工作开始前等待 2 秒超时，同一二进制完整重跑 288 通过、88 忽略。未改超时和线程逻辑。按前文导出 25BM-5 并配置 CPU ORT 后复算。
+
+```powershell
+cargo test --release --locked --offline --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- smith_comparison_from_two_live_ocr_crops item_changes_from_game_tooltips red_loss_rows_across_scales --ignored --test-threads=1 --nocapture
+node scripts/check-equipment-stash.cjs overlay_native/tests/phase2-equipment-runs.jsonl
+```

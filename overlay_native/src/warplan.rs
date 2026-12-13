@@ -10,6 +10,7 @@ pub(crate) struct WarplanView {
     pub available: Option<u32>,
     pub located: bool,
     pub has_targets: bool,
+    pub omitted: bool,
     pub marks: Vec<WarplanMark>,
 }
 
@@ -115,38 +116,10 @@ impl<'a> Panel<'a> {
         self.label(
             [389, 114, 160, 33],
             [
-                0x0e120034, 0x3e103454, 0x1a103434, 0x1a124064, 0x1e12787a, 0x1416002a, 0x0416006a,
-                0x2810085a,
+                0x0e120034, 0x3e103454, 0x1a103434, 0x1a124064, 0x1e12787a, 0x1416002a, 0x0416006a, 0x2810085a,
             ],
             |[r, g, b]| r + 2 * g + b < ink,
         ) <= 50
-    }
-
-    fn undercity(&self) -> bool {
-        // Fifth activity has a red filled frame. Icons can be red even on
-        // adjacent, unselected tabs. Verify the branch title independently.
-        let selected = |slot: i32| {
-            let center = 2090 + (slot as f32 * 63.75).round() as i32;
-            let mut red = 0;
-            for y in (123..170).step_by(5) {
-                for x in [center - 21, center + 21] {
-                    let [r, g, b] = self.color(self.right(x), self.px(y));
-                    red += (r - g.max(b) > 26) as u32;
-                }
-            }
-            red >= 14
-        };
-        if !selected(0) || (-4..=4).any(|slot| slot != 0 && selected(slot)) {
-            return false;
-        }
-        self.label(
-            [2035, 215, 112, 28],
-            [
-                0x62082018, 0xee50fe7c, 0x6e60567e, 0xfa20fe7e, 0x7a10563e, 0x7e04767e, 0xfbde565e,
-                0x94705042,
-            ],
-            |[r, g, b]| r + 2 * g + b > 208,
-        ) <= 45
     }
 
     fn level(&self) -> Option<u32> {
@@ -181,13 +154,13 @@ impl<'a> Panel<'a> {
             .then_some(0)
     }
 
-    fn root(&self) -> Option<(i32, i32)> {
+    fn root(&self) -> Result<Option<(i32, i32)>, ()> {
         // White diamond with darker inner and outer rails at all four sides.
         // Locate it in the viewport; the nominal header position is not a pose.
         let mut best = 0;
         let mut found: Option<(i32, i32)> = None;
         for y in (380..=1150).step_by(3) {
-            for x in (2030..=2150).step_by(3) {
+            for x in (1730..=2450).step_by(3) {
                 let (x, y) = (self.right(x), self.px(y));
                 if self.light(x, y - self.px(45)) < 57 {
                     continue;
@@ -212,7 +185,7 @@ impl<'a> Panel<'a> {
                 }
                 // Reject two disjoint roots instead of picking one by scan order.
                 if found.is_some_and(|(u, v)| (u - x).abs().max((v - y).abs()) > self.px(10)) {
-                    return None;
+                    return Err(());
                 }
                 if score > best {
                     best = score;
@@ -220,7 +193,7 @@ impl<'a> Panel<'a> {
                 }
             }
         }
-        found
+        Ok(found)
     }
 
     fn ring(&self, x: i32, y: i32) -> bool {
@@ -253,9 +226,8 @@ impl<'a> Panel<'a> {
         votes >= 5
     }
 
-    fn locate(&self, branch: &WarplanBranch) -> Option<Vec<(u32, i32, i32)>> {
+    fn locate(&self, branch: &WarplanBranch, (x, y): (i32, i32)) -> Option<Vec<(u32, i32, i32)>> {
         let root = branch.nodes.iter().find(|n| n.kind == "root")?;
-        let (x, y) = self.root()?;
         let mut hits = Vec::new();
         for node in &branch.nodes {
             if !matches!(node.kind.as_str(), "passive" | "choice") {
@@ -422,6 +394,13 @@ impl Mouse<'_> {
         })
     }
 
+    // The tree and title dim together while focus is on the left.
+    fn dimmed(&self) -> bool {
+        !(1630..1700)
+            .step_by(2)
+            .any(|x| (172..193).step_by(3).any(|y| self.gray(x, y) > 140))
+    }
+
     fn branch(&self) -> Option<&'static str> {
         // Require agreement of selected tab and its zh-CN caption. The
         // catalog can be reordered or lack one tree, so never index into it.
@@ -441,7 +420,41 @@ impl Mouse<'_> {
         }
         let (key, caption) = chosen?;
         let title = self.fingerprint([1628, 171, 135, 23], |x, y| self.gray(x, y) >= 115);
-        (differences(&title, caption) <= 14).then_some(key)
+        if differences(&title, caption) <= 14 {
+            return Some(key);
+        }
+        // Fractional window sizes shift thin glyphs across sample boundaries.
+        // Compare both reference rasters at nearby pixel phases, and require
+        // the selected tab to beat every other title (including short names).
+        if key == UNDERCITY
+            && self.0.label(
+                [2035, 215, 112, 28],
+                [
+                    0x62082018, 0xee50fe7c, 0x6e60567e, 0xfa20fe7e, 0x7a10563e, 0x7e04767e, 0xfbde565e, 0x94705042,
+                ],
+                |[r, g, b]| r + 2 * g + b > 208,
+            ) <= 45
+        {
+            return Some(key);
+        }
+        let threshold = if self.dimmed() { 45 } else { 75 };
+        let mut scores = [u32::MAX; 9];
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let title = self.fingerprint([1628, 171, 135, 23], |x, y| {
+                    let (u, v) = self.pos(x, y);
+                    self.0.light(u + dx, v + dy) >= threshold
+                });
+                for (score, (_, low, native)) in scores.iter_mut().zip(TABS.iter()) {
+                    *score = (*score).min(differences(&title, low)).min(differences(&title, native));
+                }
+            }
+        }
+        let i = TABS.iter().position(|t| t.0 == key)?;
+        let error = scores[i];
+        scores[i] = u32::MAX;
+        let ink: u32 = caption.iter().map(|r| r.count_ones()).sum();
+        (error <= ink / 2 + 8 && error + 8 <= *scores.iter().min()?).then_some(key)
     }
 
     fn level(&self) -> Option<u32> {
@@ -748,7 +761,10 @@ impl Mouse<'_> {
 
     fn rim(&self, node: &crate::build_data::WarplanNode) -> Option<Rim> {
         let (x, y) = Self::center(node)?;
-        let choice = node.kind == "choice";
+        self.rim_at(x, y, node.kind == "choice", 2, 1)
+    }
+
+    fn rim_at(&self, x: i32, y: i32, choice: bool, tolerance: i32, gain: i32) -> Option<Rim> {
         // Inner dark line and raised edge sampled on a circle (ordinary)
         // or diamond (mutually exclusive choice). Color alone is insufficient.
         let radial = if choice {
@@ -767,8 +783,8 @@ impl Mouse<'_> {
             ]
         };
         let mut best = Rim::default();
-        for dx in -2..=2 {
-            for dy in -2..=2 {
+        for dx in -tolerance..=tolerance {
+            for dy in -tolerance..=tolerance {
                 let mut rim = Rim {
                     x: x + dx,
                     y: y + dy,
@@ -788,7 +804,7 @@ impl Mouse<'_> {
                     for (a, b, c, d, e, f) in radial {
                         let (u, v) = pos(a, b);
                         let (m, n) = pos(c, d);
-                        let contrast = self.gray(m, n) - self.gray(u, v);
+                        let contrast = (self.gray(m, n) - self.gray(u, v)) * gain;
                         votes += i32::from(contrast >= 12);
                         rim.strength += contrast.clamp(-35, 35);
                         let (u, v) = pos(e, f);
@@ -1007,6 +1023,8 @@ impl Mouse<'_> {
     }
 }
 
+mod pan;
+
 impl WarplanView {
     // Use pointer input only to revoke stale guidance. The newly selected
     // branch must still be identified from the actual image.
@@ -1041,46 +1059,55 @@ pub(crate) fn read(frame: &Frame<'_>, build: &BuildData, variant: &BuildVariant)
         return view;
     }
     let mouse = Mouse(&panel);
-    // The controller uses a separate scrollable tree. Its upper red
-    // activity selector remains visible when the tree itself gains focus.
-    let controller = [-130, -112, -25, -8]
-        .into_iter()
-        .filter(|dx| {
-            let [r, g, b] = panel.color(panel.width / 2 + panel.px(*dx), panel.px(21));
-            r - g.max(b) > 38
-        })
-        .count()
-        >= 3;
-    if let Some(key) = mouse.branch().filter(|_| !controller) {
-        view.branch = Some(key.into());
+    let Some(key) = mouse.branch() else { return view };
+    view.branch = Some(key.into());
+    // Either top tab may be focused. The right tree stays scrollable
+    // even when focus returns to the randomized activity list.
+    let controller_tab = [-100, 54].into_iter().find(|&start| {
+        (0..6)
+            .filter(|i| {
+                let [r, g, b] = panel.color(panel.width / 2 + panel.px(start + i * 12), panel.px(21));
+                r - g.max(b) > 30
+            })
+            .count()
+            >= 4
+    });
+    if controller_tab.is_none() {
         view.level = mouse.level();
         view.available = mouse.available();
-        let Some(branch) = build.warplan_branch(key) else {
-            return view;
-        };
-        let Some(targets) = variant.warplan_targets(branch) else {
-            return view;
-        };
-        view.has_targets = true;
-        mouse.locate(branch, &targets, &mut view);
-        return view;
+    } else if key == UNDERCITY {
+        view.level = panel.level();
+        view.available = panel.available();
     }
-    if !panel.undercity() {
-        return view;
-    }
-    view.branch = Some(UNDERCITY.into());
-    view.level = panel.level();
-    view.available = panel.available();
-    let Some(branch) = build.warplan_branch(UNDERCITY) else {
+    let Some(branch) = build.warplan_branch(key) else {
         return view;
     };
     let Some(targets) = variant.warplan_targets(branch) else {
+        view.omitted = variant
+            .source
+            .as_ref()
+            .and_then(|s| s.fields.get("warplan"))
+            .and_then(|v| v.as_object())
+            .is_some_and(|m| !m.contains_key(key));
         return view;
     };
     view.has_targets = true;
-    let Some(nodes) = panel.locate(branch) else {
+    if controller_tab.is_none() {
+        mouse.locate(branch, &targets, &mut view);
         return view;
+    }
+    // On the dimmed Undercity screen the white root is more reliable.
+    // A clipped root permits a fresh fit, two conflicting roots do not.
+    let nodes = if key == UNDERCITY && controller_tab == Some(-100) {
+        match panel.root() {
+            Err(()) => return view,
+            Ok(Some(root)) => panel.locate(branch, root),
+            Ok(None) => mouse.panned_nodes(branch),
+        }
+    } else {
+        mouse.panned_nodes(branch)
     };
+    let Some(nodes) = nodes else { return view };
     view.located = true;
     for (id, x, y) in nodes {
         let Some(&target) = targets.get(&id) else { continue };
@@ -1257,7 +1284,7 @@ mod tests {
         for h in [1080, 720] {
             let scaled = imageops::resize(&image, h * 16 / 9, h, imageops::FilterType::Triangle);
             let marks = scan(&scaled).marks;
-            assert_eq!(marks.len(), 6);
+            assert_eq!(marks.len(), 6, "{h} {:?}", scan(&scaled));
             let m = marks.iter().find(|m| m.id == 562).unwrap();
             assert!(m.x.abs_diff(1990 * h as i32 / 1440) <= 3 && m.y.abs_diff(810 * h as i32 / 1440) <= 3);
         }
@@ -1390,6 +1417,130 @@ mod tests {
         verify_exports(&dir, "jpg");
     }
 
+    #[test]
+    #[ignore = "requires D4_WARPLAN_CONTROLLER tactics capture and D4_IMPORT_EXPORT"]
+    fn controller_tactics_uses_only_visible_variant_targets_after_pan() {
+        let dir = std::path::PathBuf::from(std::env::var_os("D4_IMPORT_EXPORT").unwrap());
+        let session: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("25BM-2.json")).unwrap()).unwrap();
+        let build: BuildData = serde_json::from_value(session["build"].clone()).unwrap();
+        let original = mouse_screen(std::env::var_os("D4_WARPLAN_CONTROLLER").unwrap());
+        let scan = |image: &RgbaImage, variant: usize| read(&frame(image), &build, &build.variants[variant]);
+        let empty = scan(&original, 4);
+        assert_eq!(empty.branch.as_deref(), Some("Warplans_General"));
+        assert!(empty.omitted && !empty.has_targets && empty.marks.is_empty());
+        assert!(empty.summary(&build).contains("未提供"));
+        assert_eq!(scan(&original, 1).marks.len(), 4);
+        let mut covered = original.clone();
+        imageops::replace(&mut covered, &RgbaImage::new(100, 100), 1880, 660);
+        let masked = scan(&covered, 1);
+        assert_eq!(masked.marks.len(), 3);
+        assert!(masked.marks.iter().all(|m| m.id != 755));
+        imageops::replace(&mut covered, &RgbaImage::new(820, 810), 1720, 320);
+        assert!(scan(&covered, 1).marks.is_empty());
+        let tree = imageops::crop_imm(&original, 1770, 320, 753, 800).to_image();
+        for (dx, dy) in [(0, 0), (-34, 80), (24, -43)] {
+            let mut image = original.clone();
+            imageops::replace(&mut image, &RgbaImage::new(860, 880), 0, 260);
+            imageops::replace(&mut image, &RgbaImage::new(860, 800), 1700, 320);
+            imageops::replace(&mut image, &tree, 1770 + dx, 320 + dy);
+            let view = scan(&image, 1);
+            eprintln!("pan {dx} {dy}: {view:?}");
+            for (id, x, y, rank) in [
+                (562, 2064, 419, 3),
+                (755, 1931, 710, 3),
+                (758, 2361, 918, 3),
+                (771, 1960, 553, 1),
+            ] {
+                let mark = selected(&view, id);
+                assert_eq!(mark.target, rank);
+                assert!(mark.x.abs_diff(x + dx as i32) <= 4 && mark.y.abs_diff(y + dy as i32) <= 4);
+            }
+            assert_eq!(view.marks.len(), 4);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires D4_WARPLAN_MOUSE/wgc and D4_IMPORT_EXPORT"]
+    fn nine_translated_trees_keep_their_catalog_ids() {
+        let dir = std::path::PathBuf::from(std::env::var_os("D4_WARPLAN_MOUSE").unwrap()).join("wgc");
+        let exported = std::path::PathBuf::from(std::env::var_os("D4_IMPORT_EXPORT").unwrap());
+        let session: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(exported.join("25BM-2.json")).unwrap()).unwrap();
+        let build: BuildData = serde_json::from_value(session["build"].clone()).unwrap();
+        let mut failures = Vec::new();
+        // Simulate focus on the right tab, leaving real captions and rims intact.
+        let header = RgbaImage::from_pixel(90, 36, image::Rgba([24, 24, 140, 255]));
+        for (i, file) in [
+            "tactics",
+            "whispers",
+            "nightmare",
+            "helltide",
+            "undercity",
+            "boss",
+            "hordes",
+            "pit",
+            "season",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let original = mouse_screen(dir.join(format!("{file}.png")));
+            let branch = build.warplan_branch(TABS[i].0).unwrap();
+            let scaled = imageops::resize(&original, 2402, 1351, imageops::FilterType::Triangle);
+            let panel = Panel::new(&frame(&scaled)).unwrap();
+            assert_eq!(Mouse(&panel).branch(), Some(branch.key.as_str()), "{file}");
+            let source = Panel::new(&frame(&original)).unwrap();
+            let mouse = Mouse(&source);
+            let tree = imageops::crop_imm(&original, 1650, 360, 875, 835).to_image();
+            for (dx, dy) in [(16, -10), (-17, 13)] {
+                let mut shifted = original.clone();
+                imageops::replace(&mut shifted, &header, 1330, 14);
+                imageops::replace(&mut shifted, &tree, 1650 + dx, 360 + dy);
+                let panel = Panel::new(&frame(&shifted)).unwrap();
+                let hits = Mouse(&panel).panned_nodes(branch).unwrap_or_default();
+                let variant = build
+                    .variants
+                    .iter()
+                    .find(|v| v.warplan_targets(branch).is_some())
+                    .unwrap();
+                let start = std::time::Instant::now();
+                let view = read(&frame(&shifted), &build, variant);
+                let elapsed = start.elapsed();
+                let targets = variant.warplan_targets(branch).unwrap();
+                for &(id, x, y) in &hits {
+                    if let Some(rank) = targets.get(&id) {
+                        let mark = selected(&view, id);
+                        assert_eq!((mark.x, mark.y, mark.target), (x, y, *rank));
+                    }
+                }
+                assert!(!view.marks.is_empty());
+                assert!(view.marks.iter().all(|m| m.current.is_none()));
+                assert_eq!(view.branch.as_deref(), Some(branch.key.as_str()));
+                assert!(view.has_targets && view.located, "{file} {dx} {view:?}");
+                eprintln!("{file} {dx} {} hits {:?}", hits.len(), elapsed);
+                for n in &branch.nodes {
+                    if !matches!(n.kind.as_str(), "passive" | "choice") {
+                        continue;
+                    }
+                    let Some(r) = mouse.rim(n) else { continue };
+                    let (x, y) = mouse.pos(r.x, r.y);
+                    let (x, y) = (x + dx as i32, y + dy as i32);
+                    if !(1708..=2521).contains(&x) || !(377..=1156).contains(&y) {
+                        continue;
+                    }
+                    if !hits
+                        .iter()
+                        .any(|&(id, u, v)| id == n.id && u.abs_diff(x) <= 4 && v.abs_diff(y) <= 4)
+                    {
+                        failures.push((file, dx, n.id, x, y));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
     fn verify_exports(dir: &std::path::Path, ext: &str) {
         let captures: Vec<_> = [
             "tactics",
@@ -1485,10 +1636,9 @@ mod tests {
         build
     }
 
-    #[test]
-    fn tactics_badges_and_refund_evidence_follow_the_visible_node() {
+    fn tactics_sample() -> BuildData {
         // 25BM/2 and the supporting neighbors of its four General targets.
-        let build = mouse_sample(
+        mouse_sample(
             "Warplans_General",
             &[
                 (565, "root", 11.4, 43.24, 0),
@@ -1510,7 +1660,36 @@ mod tests {
                 [764, 758],
             ],
             serde_json::json!({"562":3,"755":3,"758":3,"771":1}),
+        )
+    }
+
+    #[test]
+    fn controller_tab_does_not_depend_on_the_left_route() {
+        let build = tactics_sample();
+        let mut img = shot("tactics");
+        let header = imageops::resize(
+            &imageops::crop_imm(&screenshot(), 0, 0, 2560, 65).to_image(),
+            2048,
+            52,
+            imageops::FilterType::Triangle,
         );
+        imageops::replace(&mut img, &header, 0, 0);
+        imageops::replace(&mut img, &RgbaImage::new(690, 820), 0, 210);
+        let tree = imageops::crop_imm(&img, 1320, 288, 710, 670).to_image();
+        imageops::replace(&mut img, &tree, 1338, 300);
+        let v = read(&frame(&img), &build, &build.variants[0]);
+        assert_eq!(v.branch.as_deref(), Some("Warplans_General"));
+        assert_eq!(v.marks.len(), 4, "{v:?}");
+        let m = selected(&v, 562);
+        assert!(m.x.abs_diff(1512) <= 3 && m.y.abs_diff(450) <= 3);
+        assert_eq!(m.current, None);
+        imageops::replace(&mut img, &RgbaImage::new(710, 700), 1320, 285);
+        assert!(read(&frame(&img), &build, &build.variants[0]).marks.is_empty());
+    }
+
+    #[test]
+    fn tactics_badges_and_refund_evidence_follow_the_visible_node() {
+        let build = tactics_sample();
         let scan = |image: &RgbaImage| read(&frame(image), &build, &build.variants[0]);
         for file in ["tactics", "tactics-755", "tactics-771"] {
             let img = shot(file);

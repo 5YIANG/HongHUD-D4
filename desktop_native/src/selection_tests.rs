@@ -46,6 +46,10 @@ impl Drop for TestHome {
         ] {
             let _ = fs::remove_file(self.0.join(name));
         }
+        if let Ok(files) = fs::read_dir(self.0.join("guides")) {
+            for file in files.flatten() { let _ = fs::remove_file(file.path()); }
+            let _ = fs::remove_dir(self.0.join("guides"));
+        }
         let _ = fs::remove_dir(self.0.join("session"));
         let _ = fs::remove_dir(&self.0);
     }
@@ -60,6 +64,55 @@ fn sample() -> Value {
             {"name":"同名","nodes":[],"totalPoints":0,"source":{"number":2,"skill":{"102":1}}}
         ]
     })
+}
+
+#[test]
+fn shelf_keeps_per_guide_selection_favorites_and_complete_snapshots() {
+    let home = TestHome::new();
+    let h = &home.0;
+    let a = sample();
+    let mut b = a.clone();
+    b["bd"] = json!("25bm");
+    b["class"] = json!("Rogue");
+    build_cache::remember(h,&a,1).unwrap();
+    shelf::star(h,"25BM",true).unwrap();
+    build_cache::remember(h,&b,0).unwrap();
+    let cards = shelf::list(h).unwrap();
+    assert_eq!(cards.len(),2);
+    assert!(cards.iter().any(|c| c["id"]=="25BM" && c["starred"]==true && c["variant"]==1));
+    assert!(cards.iter().any(|c| c["class"]=="Rogue" && c["starred"]==false));
+    assert_eq!(shelf::open(h,"25BM"),Some((a.clone(),1)));
+    let mut partial = a.clone();
+    partial["source"]["issues"] = json!(["部分"]);
+    build_cache::remember(h,&partial,0).unwrap();
+    assert_eq!(build_cache::restore(h,&partial),Some((a.clone(),1)));
+    build_cache::remember(h,&a,0).unwrap();
+    assert_eq!(shelf::open(h,"25BM"),Some((a,0)));
+    shelf::star(h,"25BM",false).unwrap();
+    assert_eq!(shelf::list(h).unwrap().len(),2);
+    shelf::forget(h,"25bm").unwrap();
+    assert_eq!(shelf::list(h).unwrap().len(),1);
+    assert!(shelf::open(h,"../last").is_none());
+    assert!(shelf::forget(h,"../last").is_err());
+    assert!(build_cache::startup(h).is_some());
+}
+
+#[test]
+fn panel_warplan_guides_distinguish_missing_invalid_and_ambiguous_targets() {
+    let mut build = sample();
+    let branch = json!({
+        "key":"A","name":"战术","maxPoints":3,"rulesVersion":2,"icon":1,"rootIcon":2,
+        "nodes":[{"id":1,"type":"root","x":0,"y":0},
+                 {"id":2,"name":"奖励","type":"passive","x":1,"y":1,"ranks":3}],
+        "edges":[[1,2]]
+    });
+    build["warplanCatalog"] = json!([branch]);
+    build["variants"][0]["source"]["warplan"] = json!({"A":{"2":3}});
+    assert_eq!(build_cache::panel_guides(&build).1, json!({"A":[{"2":3},null]}));
+    build["variants"][0]["source"]["warplan"]["A"]["2"] = json!(4);
+    assert_eq!(build_cache::panel_guides(&build).1, json!({"A":[false,null]}));
+    build["warplanCatalog"] = json!([branch,branch]);
+    assert_eq!(build_cache::panel_guides(&build).1, json!({}));
 }
 
 #[test]
@@ -352,11 +405,11 @@ fn class_mechanics_conflict_does_not_displace_complete_cache() {
     let valid = import(&v);
     build_cache::remember(&home.0, &valid, 0).unwrap();
     assert!(build_cache::complete(&valid));
-    assert_eq!(build_cache::class_hints(&valid), [Some("长柄武器专精".to_owned()), None]);
+    assert_eq!(build_cache::panel_guides(&valid).0, [Some("长柄武器专精".to_owned()), None]);
     v["variants"][0]["source"]["expertise"] = json!([key, key]);
     let bad = import(&v);
     assert!(!build_cache::complete(&bad));
-    assert_eq!(build_cache::class_hints(&bad), [None, None]);
+    assert_eq!(build_cache::panel_guides(&bad).0, [None, None]);
     build_cache::remember(&home.0, &bad, 0).unwrap();
     assert_eq!(build_cache::backup(&home.0), Some((valid, 0)));
     assert_eq!(build_cache::startup(&home.0), Some((bad, 0)));
@@ -395,7 +448,12 @@ fn public_plans_round_trip_through_desktop_selection() {
         assert!(ipc.len() < 4_000_000);
         let build = build_cache::imported(&home.0, id, &ipc).unwrap();
         let count = build["variants"].as_array().unwrap().len();
-        let hints = build_cache::class_hints(&build);
+        let (hints, guides) = build_cache::panel_guides(&build);
+        for (key, plans) in guides.as_object().unwrap() {
+            for (index, plan) in plans.as_array().unwrap().iter().enumerate() {
+                assert_eq!(plan, &build["variants"][index]["source"]["warplan"][key], "{id} {key}");
+            }
+        }
         assert_eq!(hints.len(), count);
         for n in 1..=count {
             assert_eq!(hints[n - 1].is_none(), id == "25xz" && n == 6);
@@ -484,4 +542,63 @@ fn public_plans_round_trip_through_desktop_selection() {
     assert_eq!(sockets, (93, 375, 318));
     assert_eq!((aspects, uniques, generic, transformed), (330, 160, 40, 30));
     assert_eq!((seals, increments), (88, 91));
+}
+
+#[test]
+#[ignore = "local WebView2 and D4_IMPORT_EXPORT offline fixtures"]
+fn offline_panel_webview() -> Result<()> {
+    use tao::platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows};
+    let home = TestHome::new();
+    let dir = PathBuf::from(std::env::var_os("D4_IMPORT_EXPORT").ok_or("missing fixtures")?);
+    let session: Value = serde_json::from_slice(&fs::read(dir.join("25BM-5.json"))?)?;
+    let mut events = EventLoopBuilder::<Action>::with_user_event().with_any_thread(true).build();
+    let window = WindowBuilder::new().with_visible(false)
+        .with_inner_size(LogicalSize::new(1240.,790.)).build(&events)?;
+    let mut context = WebContext::new(Some(home.0.join("webview")));
+    let tx = events.create_proxy();
+    let panel = WebViewBuilder::new_with_web_context(&mut context)
+        .with_custom_protocol("hudart".into(), |_, request| panel_art::image(request.uri().path()))
+        .with_html(panel_document())
+        .with_ipc_handler(move |r| { let _ = tx.send_event(Action::Panel(r.body().clone())); })
+        .build(&window)?;
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let mut result = None;
+    events.run_return(|event, _, flow| {
+        if let Event::UserEvent(Action::Panel(raw)) = event {
+            if raw.contains("\"ready\"") {
+                ui(&panel, panel_art::CATALOGS);
+                show(&panel,&home.engine(),&session["build"],4,true);
+                ui(&panel,r#"(async()=>{
+                  try {
+                    const img = document.querySelector('.emblem img');
+                    await img.decode();
+                    const rows = document.querySelectorAll('.piece');
+                    rows[0].querySelector('button').click();
+                    await document.querySelector('.gear-detail img').decode();
+                    const proof={pieces:rows.length,affixes:document.querySelectorAll('.piece input').length};
+                    document.getElementById('tab-skills').click();
+                    await document.querySelector('.art-heading img').decode();
+                    if(!document.querySelector('.talent.chosen image')) throw Error('skill');
+                    document.getElementById('tab-boards').click();
+                    await document.querySelector('.board-jump img').decode();
+                    if(document.querySelectorAll('.gate-link').length!==4) throw Error('gates');
+                    document.getElementById('tab-warplan').click();
+                    if(document.querySelectorAll('#slots .war-chart').length!==9) throw Error('branches');
+                    await document.querySelector('.branch-icon').decode();
+                    document.querySelector('.gear-detail .map-action').click();
+                    await document.querySelector('.war-zoom .plan-node img').decode();
+                    document.querySelector('.war-zoom').close();
+                    send(proof);
+                  } catch(e) {send({error:String(e)})}
+                })()"#);
+            } else {
+                result = Some(raw);
+            }
+        }
+        *flow = if result.is_some() || Instant::now() >= deadline {
+            ControlFlow::Exit
+        } else { ControlFlow::WaitUntil(deadline) };
+    });
+    assert_eq!(result.as_deref(), Some(r#"{"pieces":12,"affixes":60}"#));
+    Ok(())
 }

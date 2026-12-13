@@ -1,5 +1,7 @@
 # 活动态抓屏与装备 OCR 实测
 
+> **历史测量。** 本文保留早期调度和 25CQ 的对照数据。当前[采样实现](../overlay_native/src/capture.rs)还区分悬停等待、确认与战争计划退避，后续测量见[装备性能记录](highlight-equipment-performance.md)。
+
 ## 抓屏节奏
 
 - 待机每 96 ms 采样一次。抓屏失败时每 30 ms 重试。

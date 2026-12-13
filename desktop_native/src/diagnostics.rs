@@ -1,5 +1,5 @@
 use crate::diagnostics_log::{self, Level, RollingLog};
-use crate::diagnostics_settings::{self, Settings, ENABLED_KEY, MAX_MB_KEY};
+use crate::diagnostics_settings::{self, Settings, DETAILS_KEY, ENABLED_KEY, MAX_MB_KEY};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -62,14 +62,14 @@ impl Diagnostics {
     }
 
     pub fn panel_state(&self, error: Option<String>) -> Value {
-        json!({"enabled":self.enabled(), "maxMb":self.settings.max_mb,
+        json!({"alwaysShowDetails":self.settings.always_show_details, "enabled":self.enabled(), "maxMb":self.settings.max_mb,
             "path":self.log_path.to_string_lossy(), "error":error})
     }
 
     pub fn update(&mut self, command: &Value) -> Option<String> {
         let next = match self.save(command) {
             Ok(next) => next,
-            Err(error) => return Some(format!("无法保存诊断日志设置（{error}）")),
+            Err(error) => return Some(format!("无法保存设置（{error}）")),
         };
         let old_max = self.settings.max_mb;
         let was_enabled = self.enabled();
@@ -121,6 +121,11 @@ impl Diagnostics {
             Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
             Err(error) => return Err(error),
         };
+        if let Some(details) = command.get(DETAILS_KEY) {
+            document[DETAILS_KEY] = json!(details.as_bool().ok_or_else(||
+                io::Error::new(io::ErrorKind::InvalidInput, "无效的装备对照开关")
+            )?);
+        }
         if let Some(enabled) = enabled {
             document[ENABLED_KEY] = json!(enabled);
         }
@@ -173,7 +178,11 @@ mod tests {
         ] {
             assert!(state.update(&json!({(MAX_MB_KEY): bad})).is_some());
         }
+        assert_eq!(state.panel_state(None)["alwaysShowDetails"], false);
+        assert_eq!(state.update(&json!({(DETAILS_KEY): true})), None);
+        assert!(state.update(&json!({(DETAILS_KEY): "false"})).is_some());
         let reopened = Diagnostics::new(&home, &home, Some(&override_path));
+        assert_eq!(reopened.panel_state(None)["alwaysShowDetails"], true);
         assert_eq!(reopened.panel_state(None)["enabled"], false);
         assert_eq!(reopened.panel_state(None)["maxMb"], 5);
         let output = fs::read_to_string(override_path).unwrap();

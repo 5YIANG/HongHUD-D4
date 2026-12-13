@@ -88,7 +88,6 @@ struct Anchor {
 struct Fit {
     motion: Motion,
     quality: f32,
-    inliers: usize,
 }
 
 #[derive(Default)]
@@ -231,7 +230,6 @@ impl TreeMotion {
         Fit {
             motion,
             quality,
-            inliers,
         }
     }
 
@@ -398,7 +396,6 @@ impl TreeMotion {
             scale,
             tx: reference.tx * motion.scale + motion.x * step_px,
             ty: reference.ty * motion.scale + motion.y * step_px,
-            score: fit.inliers as i32,
             ..reference
         };
         self.last_motion = Some(motion);
@@ -441,7 +438,6 @@ mod tests {
             scale: 0.8,
             tx: -230.0,
             ty: -560.0,
-            score: 90,
             mode: TrackMode::Pyramid,
             elapsed_ms: 0.0,
             view: ViewKind::Fullscreen,

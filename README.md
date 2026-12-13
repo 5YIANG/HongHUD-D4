@@ -2,17 +2,21 @@
 
 <img src="brand/honghud-preview.png" alt="HongHUD" width="300">
 
-v0.0.5 Windows x64 版，供测试暗黑核公开配装导入，以及游戏内技能树、巅峰盘和装备词条高亮。
+v0.0.5 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内对照装备双卡、技能树、巅峰盘和战争计划。部分职业机制、佣兵和镶嵌内容也支持对照。详见[使用说明](docs/player-guide.md)和[验收范围](docs/highlight-roadmap.md)。
 
 在「装备 → 目标装备 → 目标词条」勾选核心词条，游戏内会以金色高亮。对比两件装备时，双方均高亮的同名词条会用同色色带连接。便携版可点「检查更新」，发现新版后点「更新并重启」。
 
 ## 使用测试包
 
-完整解压 ZIP，双击 `HongHUD-D4.exe`。输入配装编号（例如 `25BM`）或公开分享链接，导入后选择与角色对应的配装和变体。在线导入需要网络。上次导入的配装保存在当前 Windows 用户的 `%LOCALAPPDATA%\HongHUD-D4`。
+完整解压 ZIP，双击 `HongHUD-D4.exe`。输入配装编号（例如 `25BM`）或公开分享链接，导入后选择与角色对应的配装和变体。在线导入需要网络。导入的攻略、收藏和各自上次使用的方案保存在当前 Windows 用户的 `%LOCALAPPDATA%\HongHUD-D4`。
 
-将暗黑 IV 切到前台，打开背包或仓库并悬停装备。命中当前配装的词条默认以整行半透明青色长条高亮。开启游戏的装备对比可同时查看双卡。Alt 切换同部位目标，F8 展开对照，F9 切换标记。关闭桌面窗口会退出本次启动的悬浮层。测试前请先退出已运行的旧版悬浮层，避免重复标记。
+在「我的攻略」按职业筛选，点击星标收藏常用攻略。小窗口从左上角打开「攻略库」。点击已保存的攻略可离线切换。
 
-切换到游戏内技能树可查看当前变体的目标技能，打开巅峰盘可查看已定位面板上的路线。如果助手提示等待确认职业，先返回角色画面或打开装备栏，再打开技能树或巅峰盘。
+将暗黑 IV 切到前台，打开背包或仓库并悬停装备。命中当前配装的词条默认以整行半透明青色长条高亮。开启游戏的装备对比可同时查看双卡。Alt 切换同部位目标，F8 展开对照，F9 切换标记。想在悬停时自动展开，可在桌面「设置」中勾选「一直显示装备词条对照」。关闭桌面窗口会退出本次启动的悬浮层。测试前请先退出已运行的旧版悬浮层，避免重复标记。
+
+切换到游戏内技能树可查看当前变体的目标技能，打开巅峰盘可查看已定位面板上的路线。战争计划按当前打开的分支显示可核对的节点。
+
+助手会自动判断职业。切出游戏时隐藏标记，保留本次运行已确认的职业，切回后重新定位。若提示等待确认职业，请露出技能栏或打开背包。职业与攻略不符时，高亮暂停，需手动选择匹配的攻略。
 
 测试包附带 Rust 桌面程序、原生悬浮层、中文 OCR 模型和 ONNX Runtime，默认使用 Windows 系统自带的 WebView2 运行时。解压后请保留 `bin` 和 `data` 子目录（离线完整包还需保留 `WebView2` 子目录）。如系统未安装 WebView2，可安装微软官方 WebView2 Runtime 或使用 `-offline` 离线完整包。装备 OCR 在本机执行。
 
@@ -50,6 +54,14 @@ GitHub Release 提供未签名的 Windows ZIP 和 SHA-256 校验文件。需要�
 在 Windows x64 开发环境配置 Rust 工具链、对应链接器及 Windows 资源编译器（GNU 使用 windres，MSVC 使用 rc.exe）、PowerShell 7（或 Windows PowerShell 5.1）和 Microsoft VC 运行库后，从仓库根目录运行 `./scripts/Build-HongHUD.ps1`。脚本按 Cargo 锁文件构建程序，校验上游运行时归档，默认生成轻量包 `dist/HongHUD-D4-v0.0.5-test-windows-x64.zip`（使用系统 WebView2）和 SHA-256 文件；如需内嵌固定版本 WebView2，运行 `./scripts/Build-HongHUD.ps1 -Offline` 生成 `dist/HongHUD-D4-v0.0.5-test-windows-x64-offline.zip`（可通过 `-Version` 指定版本号）。
 
 装备模型与字典来自 PaddlePaddle PP-OCRv6 tiny，许可证随模型提供。游戏界面图标和配装数据来自暗黑核公开资源。
+
+### 技能树回放
+
+旧版 `--verify` 依赖未随仓库提供的截图，已退役。使用仓库内的技能树样本验证定位和拖动跟踪。
+
+```powershell
+cargo test --locked --release --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- matcher::tests
+```
 
 ## 诊断日志
 

@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod build_cache;
+mod shelf;
+mod panel_art;
 // A snapshot must be readable by the overlay before it can replace the cache.
 #[allow(dead_code)]
 #[path = "../../overlay_native/src/build_data.rs"]
@@ -184,18 +186,45 @@ impl Drop for Engine {
         self.stop();
     }
 }
+fn panel_document() -> String {
+    let styles = include_str!("panel.css").replace("__CITADEL__", &STANDARD.encode(include_bytes!("citadel.jpg")));
+    include_str!("panel.html")
+        .replace("__BRAND_ICON__", &STANDARD.encode(include_bytes!("../../brand/variants-3d-open/app-black.svg")))
+        .replace(
+            "__WORDMARK__",
+            &STANDARD.encode(
+                include_str!("../../brand/variants-3d-open/wordmark.svg")
+                    .replace("#111111", "#f5f6f8")
+                    .replace("#e60012", "#ff2e40"),
+            ),
+        )
+        .replace("__APP_VERSION__", update::VERSION)
+        .replace("/* PANEL_CSS */", &styles)
+        .replace(
+            "/* PANEL_JS */",
+            &include_str!("panel.js").replace("/* OVERLAY_STATES */", &overlay_states::script()),
+        )
+}
 fn ui(panel: &WebView, js: &str) {
     let _ = panel.evaluate_script(js);
 }
 fn message(panel: &WebView, s: &str, busy: bool) {
     ui(panel, &format!("feedback({},{busy},{})", json!(s), !busy));
 }
+fn show_shelf(panel: &WebView, home: &Path, error: Option<&str>) {
+    match shelf::list(home) {
+        Ok(cards) => ui(panel,&format!("setShelf({},{})",json!(cards),json!(error))),
+        Err(_) => ui(panel,"setShelf([], '无法读取攻略库，请检查本机数据目录。')"),
+    }
+}
 fn show(panel: &WebView, engine: &Engine, b: &Value, i: usize, cached: bool) {
     let backup = if build_cache::complete(b) { None } else {
-        build_cache::backup(&engine.home).map(|(previous, _)| previous["bd"].clone())
+        build_cache::restore(&engine.home,b).map(|(previous, _)| previous["bd"].clone())
     };
-    let class_hints = json!(build_cache::class_hints(b));
-    ui(panel, &format!("show({b},{i},{},{cached},{},{class_hints})", engine.key, json!(backup)));
+    let (hints, plans) = build_cache::panel_guides(b);
+    let class_hints = json!(hints);
+    ui(panel, &format!("show({b},{i},{},{cached},{},{class_hints},{plans})", engine.key, json!(backup)));
+    show_shelf(panel, &engine.home, None);
 }
 fn build_error(diagnostics: &mut Diagnostics, panel: &WebView, error: impl std::fmt::Display) {
     diagnostics.record(Level::Error, "desktop_build_sync_failed", &error);
@@ -263,31 +292,16 @@ fn run() -> Result<()> {
         .with_title("HongHUD · 洪哥暗黑4助手")
         .with_window_icon(Some(Icon::from_resource(1, None)?))
         .with_taskbar_icon(Some(Icon::from_resource(1, Some(PhysicalSize::new(64, 64)))?))
-        .with_inner_size(LogicalSize::new(1040., 660.))
+        .with_inner_size(LogicalSize::new(1240., 790.))
         .with_min_inner_size(LogicalSize::new(380., 480.))
         .build(&events)?;
     let remote_window = WindowBuilder::new().with_visible(false).build(&events)?;
     let tx = proxy.clone();
-    let styles = include_str!("panel.css").replace("__CITADEL__", &STANDARD.encode(include_bytes!("citadel.jpg")));
-    let panel_html = include_str!("panel.html")
-        .replace("__BRAND_ICON__", &STANDARD.encode(include_bytes!("../../brand/variants-3d-open/app-black.svg")))
-        .replace(
-            "__WORDMARK__",
-            &STANDARD.encode(
-                include_str!("../../brand/variants-3d-open/wordmark.svg")
-                    .replace("#111111", "#f5f6f8")
-                    .replace("#e60012", "#ff2e40"),
-            ),
-        )
-        .replace("__APP_VERSION__", update::VERSION)
-        .replace("/* PANEL_CSS */", &styles)
-        .replace(
-            "/* PANEL_JS */",
-            &include_str!("panel.js").replace("/* OVERLAY_STATES */", &overlay_states::script()),
-        );
+    let panel_html = panel_document();
     let panel = WebViewBuilder::new_with_web_context(&mut context)
         .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:text/html"))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_custom_protocol("hudart".into(), |_, request| panel_art::image(request.uri().path()))
         .with_html(&panel_html)
         .with_ipc_handler(move |r| {
             if r.body().len() <= 4096 {
@@ -355,6 +369,7 @@ fn run() -> Result<()> {
                     if !ready {return;}
                 }
                 if ready {
+                    ui(&panel, panel_art::CATALOGS);
                     ui(&panel,&format!("diagnosticsSettings({})",diagnostics.panel_state(None)));
                     if engine.root.join("approved").is_file() && update::installation(&engine.root)!=engine.root {
                         let _=fs::write(engine.root.join("ready"),[]);
@@ -366,12 +381,39 @@ fn run() -> Result<()> {
                             Err(e)=>build_error(&mut diagnostics,&panel,e)
                         }
                     }
+                    if current.is_null() { show_shelf(&panel, &home, None); }
                     if let Some(input)=startup.take(){let _=proxy.send_event(Action::Panel(json!({"import":input}).to_string()));}
-                }else if cmd.get(diagnostics_settings::ENABLED_KEY).is_some() || cmd.get(diagnostics_settings::MAX_MB_KEY).is_some(){
+                }else if let Some(id)=cmd["guide"].as_str() {
+                    if pending.is_some() || offered.is_some() {
+                        show_shelf(&panel,&home,Some("请先完成或取消导入。"));
+                        return;
+                    }
+                    match cmd["action"].as_str() {
+                        Some("open") => {
+                            let Some((b,i))=shelf::open(&home,id) else {
+                                show_shelf(&panel,&home,Some("此攻略的本机数据已损坏，请重新导入。"));
+                                return;
+                            };
+                            match engine.select(&b,i,true) {
+                                Ok(())=>{last_text.clear();show(&panel,&engine,&b,i,true);current=b;},
+                                Err(e)=>build_error(&mut diagnostics,&panel,e),
+                            }
+                        }
+                        Some("star") if cmd["on"].is_boolean() => {
+                            let result=shelf::star(&home,id,cmd["on"]==true);
+                            show_shelf(&panel,&home,result.err().map(|_|"收藏状态未保存，请检查写入权限。"));
+                        }
+                        Some("forget") if current["bd"]!=id => {
+                            let result=shelf::forget(&home,id);
+                            show_shelf(&panel,&home,result.err().map(|_|"无法移除该攻略。"));
+                        }
+                        _=>{}
+                    }
+                }else if cmd.get(diagnostics_settings::DETAILS_KEY).is_some() || cmd.get(diagnostics_settings::ENABLED_KEY).is_some() || cmd.get(diagnostics_settings::MAX_MB_KEY).is_some(){
                     let error = diagnostics.update(&cmd);
                     ui(&panel,&format!("diagnosticsSettings({})",diagnostics.panel_state(error)));
                 }else if cmd["restore"]==true && pending.is_none() && offered.is_none() {
-                    let Some((b,i))=build_cache::backup(&home) else{
+                    let Some((b,i))=build_cache::restore(&home,&current) else{
                         message(&panel,"完整缓存已不可用，当前配装保持不变。",false);
                         return;
                     };

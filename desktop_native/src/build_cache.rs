@@ -90,10 +90,29 @@ fn apply_preferences(home: &Path, build: &mut Value) {
 }
 
 // Derived for this panel only. Do not store or trust cached display text.
-pub fn class_hints(build: &Value) -> Vec<Option<String>> {
-    if build.get("classCatalog").is_none() { return Vec::new(); }
-    let Ok(parsed) = BuildData::deserialize(build) else { return Vec::new() };
-    (0..parsed.variants.len()).map(|i| parsed.class_plan(i).and_then(|p| p.summary())).collect()
+pub fn panel_guides(build: &Value) -> (Vec<Option<String>>, Value) {
+    let Ok(parsed) = BuildData::deserialize(build) else { return (Vec::new(), json!({})) };
+    let hints = (0..parsed.variants.len())
+        .map(|i| parsed.class_plan(i).and_then(|p| p.summary()))
+        .collect();
+    // Use the overlay's validated catalog and branch-local targets. A missing
+    // author entry and a rejected allocation must not share an empty state.
+    let mut guides = json!({});
+    for branch in &parsed.warplan_catalog {
+        let plans: Vec<_> = parsed.variants.iter().map(|v| {
+            if let Some(targets) = v.warplan_targets(branch) {
+                json!(targets)
+            } else if v.source.as_ref().and_then(|s| s.fields.get("warplan"))
+                .is_some_and(|w| !w.is_null() && (!w.is_object() || w.get(&branch.key).is_some()))
+            {
+                json!(false)
+            } else {
+                Value::Null
+            }
+        }).collect();
+        guides[&branch.key] = Value::Array(plans);
+    }
+    (hints, guides)
 }
 
 pub enum Request {
@@ -135,15 +154,20 @@ pub fn remember(home: &Path, build: &Value, variant: usize) -> io::Result<()> {
     if complete(build) {
         atomic_bytes(&home.join(COMPLETE), &data)?;
     }
-    atomic_bytes(&home.join(LAST), &data)
+    atomic_bytes(&home.join(LAST), &data)?;
+    super::shelf::save(home, build, variant, &data)
 }
 
 fn load(home: &Path, name: &str) -> Option<(Value, usize)> {
-    let mut data: Value = serde_json::from_slice(&fs::read(home.join(name)).ok()?).ok()?;
+    decode(home, &fs::read(home.join(name)).ok()?, name == COMPLETE)
+}
+
+pub(super) fn decode(home: &Path, data: &[u8], require_complete: bool) -> Option<(Value, usize)> {
+    let mut data: Value = serde_json::from_slice(data).ok()?;
     let mut build = data.get_mut("build")?.take();
     let count = validate(&build, true).ok()?.variants.len();
     let index = usize::try_from(data["variant"].as_u64()?).ok()?;
-    if index >= count || (name == COMPLETE && !complete(&build)) {
+    if index >= count || (require_complete && !complete(&build)) {
         return None;
     }
     apply_preferences(home, &mut build);
@@ -152,6 +176,13 @@ fn load(home: &Path, name: &str) -> Option<(Value, usize)> {
 
 pub fn backup(home: &Path) -> Option<(Value, usize)> {
     load(home, COMPLETE)
+}
+
+pub fn restore(home: &Path, current: &Value) -> Option<(Value, usize)> {
+    current["bd"].as_str()
+        .and_then(|id| super::shelf::open(home,id))
+        .filter(|(b,_)| complete(b))
+        .or_else(|| backup(home))
 }
 
 pub fn startup(home: &Path) -> Option<(Value, usize)> {

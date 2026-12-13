@@ -76,7 +76,6 @@ pub struct VariantSource {
     // Preserve map keys, arrays (including duplicates), null and absent values.
     // Modules interpret their own fields only when needed, outside the frame loop.
     #[serde(flatten)]
-    #[allow(dead_code)]
     pub fields: HashMap<String, serde_json::Value>,
 }
 

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -68,6 +68,7 @@ impl Sampling {
 struct Exporter {
     tx: SyncSender<Message>,
     sampling: Arc<Sampling>,
+    always_show_details: Arc<AtomicBool>,
     last_event: Mutex<BTreeMap<&'static str, Instant>>,
 }
 
@@ -116,6 +117,10 @@ impl Exporter {
         );
         let sampling = Arc::new(Sampling(AtomicU64::new(u64::from(generation) << 32)));
         let worker_sampling = sampling.clone();
+        let always_show_details = Arc::new(AtomicBool::new(
+            initial.as_ref().is_ok_and(|s| s.always_show_details),
+        ));
+        let worker_details = always_show_details.clone();
         let (tx, rx) = mpsc::sync_channel(2048);
         std::thread::Builder::new()
             .name("diagnostics-export".into())
@@ -126,11 +131,13 @@ impl Exporter {
                     initial.unwrap_or_default(),
                     rx,
                     &worker_sampling,
+                    &worker_details,
                 )
             })?;
         Ok(Self {
             tx,
             sampling,
+            always_show_details,
             last_event: Mutex::default(),
         })
     }
@@ -184,6 +191,7 @@ fn run(
     mut applied: Settings,
     rx: Receiver<Message>,
     sampling: &Sampling,
+    always_show_details: &AtomicBool,
 ) {
     let mut next_settings = Instant::now();
     let mut window = Instant::now();
@@ -193,6 +201,7 @@ fn run(
         if config.settings.is_some() && Instant::now() >= next_settings {
             next_settings = Instant::now() + SETTINGS_POLL;
             if let Ok(settings) = config.read() {
+                always_show_details.store(settings.always_show_details, Ordering::Relaxed);
                 let enabled = config.enabled(settings);
                 if enabled != (generation & 1 != 0) {
                     generation = generation.wrapping_add(1);
@@ -286,6 +295,10 @@ pub fn configure_desktop(home: &Path) {
         )
         .ok()
     });
+}
+
+pub(crate) fn always_show_details() -> bool {
+    exporter().is_some_and(|e| e.always_show_details.load(Ordering::Relaxed))
 }
 
 fn exporter() -> Option<&'static Exporter> {

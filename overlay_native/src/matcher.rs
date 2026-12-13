@@ -54,7 +54,6 @@ pub struct MatchResult {
     pub scale: f32,
     pub tx: f32,
     pub ty: f32,
-    pub score: i32,
     pub elapsed_ms: f32,
     pub mode: TrackMode,
     pub view: ViewKind,
@@ -68,7 +67,6 @@ impl MatchResult {
             scale: 0.0,
             tx: 0.0,
             ty: 0.0,
-            score: 0,
             elapsed_ms,
             mode: TrackMode::Idle,
             view: ViewKind::None,
@@ -123,14 +121,13 @@ struct AnchorHit {
 }
 
 impl AnchorHit {
-    fn pose(self) -> (f32, f32, f32, i32) {
+    fn pose(self) -> (f32, f32, f32) {
         let (x, y) = self.screen;
         let (cx, cy) = self.canvas;
         (
             self.scale,
             x - self.scale * cx,
             y - self.scale * cy,
-            (100.0 * self.score).round() as i32,
         )
     }
 
@@ -715,7 +712,6 @@ impl SkillTreeMatcher {
             scale,
             tx: cx - scale * hx,
             ty: cy - scale * hy,
-            score: (score * 100.0).round() as i32,
             mode: TrackMode::Pyramid,
             ..prior
         };
@@ -961,7 +957,7 @@ impl SkillTreeMatcher {
         roi: RectI,
         is_panel: bool,
         cancelled: &impl Fn() -> bool,
-    ) -> Option<(f32, f32, f32, i32)> {
+    ) -> Option<(f32, f32, f32)> {
         let work_max_w = if is_panel { 360 } else { 640 };
         let mut gray = Vec::new();
         let (gw, gh, wscale) = extract_bgra_roi_gray(bgra, fw, roi, work_max_w, &mut gray);
@@ -1056,7 +1052,7 @@ impl SkillTreeMatcher {
                 {
                     let tx = 0.5 * ((h1.2 - t1.hx * scale) + (h2.2 - t2.hx * scale));
                     let ty = 0.5 * ((h1.3 - t1.hy * scale) + (h2.3 - t2.hy * scale));
-                    return Some((scale, tx, ty, (h1.0 * 100.0).round() as i32));
+                    return Some((scale, tx, ty));
                 }
             }
         }
@@ -1071,7 +1067,7 @@ impl SkillTreeMatcher {
         let s = h1.5;
         let tx = h1.2 - t1.hx * s;
         let ty = h1.3 - t1.hy * s;
-        Some((s, tx, ty, (h1.0 * 100.0).round() as i32))
+        Some((s, tx, ty))
     }
 
     fn inside_skill_canvas(fw: usize, fh: usize, roi: RectI, x: f32, y: f32, margin: f32) -> bool {
@@ -1230,9 +1226,9 @@ impl SkillTreeMatcher {
         fw: usize,
         fh: usize,
         roi: RectI,
-        pose: (f32, f32, f32, i32),
-    ) -> Option<(f32, f32, f32, i32)> {
-        let (scale, tx, ty, _) = pose;
+        pose: (f32, f32, f32),
+    ) -> Option<(f32, f32, f32)> {
+        let (scale, tx, ty) = pose;
         let width = scale * SKILL_ART_WIDTH;
         let mut hits = Vec::new();
         for skill in self.skills.iter() {
@@ -1275,7 +1271,7 @@ impl SkillTreeMatcher {
         fh: usize,
         roi: RectI,
         cancelled: &impl Fn() -> bool,
-    ) -> Option<(f32, f32, f32, i32)> {
+    ) -> Option<(f32, f32, f32)> {
         let mut gray = Vec::new();
         let (gw, gh, sampling) = extract_bgra_roi_gray(bgra, fw, roi, 640, &mut gray);
         let mut small = Vec::new();
@@ -1430,6 +1426,7 @@ impl SkillTreeMatcher {
         None
     }
 
+    #[cfg(test)]
     pub fn acquire_bgra(
         &mut self,
         bgra: &[u8],
@@ -1482,7 +1479,7 @@ impl SkillTreeMatcher {
             {
                 continue;
             }
-            if let Some((scale, tx, ty, score)) =
+            if let Some((scale, tx, ty)) =
                 match self.match_hubs_pyramid(bgra, fw, fh, roi, view == ViewKind::Panel, &cancelled) {
                     Some(pose)
                         if self.class_confirmed
@@ -1502,7 +1499,6 @@ impl SkillTreeMatcher {
                     scale,
                     tx,
                     ty,
-                    score,
                     elapsed_ms: 0.0,
                     mode: TrackMode::Pyramid,
                     view,
@@ -1516,12 +1512,6 @@ impl SkillTreeMatcher {
             }
         }
         MatchResult::idle(t0.elapsed().as_secs_f32() * 1000.0)
-    }
-
-    pub fn match_bgra(&mut self, bgra: &[u8], width: usize, height: usize) -> MatchResult {
-        let cursor = (width as f32 / 2.0, height as f32 / 2.0);
-        self.track_bgra(bgra, width, height, cursor, false)
-            .unwrap_or_else(|| self.acquire_bgra(bgra, width, height, cursor))
     }
 }
 

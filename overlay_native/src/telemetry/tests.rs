@@ -45,6 +45,30 @@ impl Drop for TestDir {
     }
 }
 
+#[test]
+fn details_follow_settings_without_logging() {
+    let dir = TestDir::new();
+    let settings = dir.0.join("settings.json");
+    let path = dir.0.join("perf.log");
+    let save = |value: bool| {
+        let doc = json!({"always_show_affix_details": value, "perf_telemetry": false});
+        fs::write(&settings, doc.to_string()).unwrap();
+    };
+    save(true);
+    let exporter = desktop_exporter(path.clone(), &settings, false);
+    assert!(exporter.always_show_details.load(Ordering::Relaxed));
+    for expected in [false, true] {
+        save(expected);
+        let start = Instant::now();
+        while exporter.always_show_details.load(Ordering::Relaxed) != expected {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(exporter.sampling.enabled_generation().is_none());
+        assert!(!path.exists());
+    }
+}
+
 fn records(path: &Path) -> Vec<Value> {
     let text = fs::read_to_string(path).unwrap();
     assert!(text.ends_with('\n'));

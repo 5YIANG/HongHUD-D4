@@ -196,6 +196,7 @@ pub struct Direct2DOverlay {
     pub num_variants: usize,
     pub affix_style: AffixStyle,
     pub affix_details: bool,
+    always_show_details: bool,
     pub(crate) talisman_plan: Option<std::sync::Arc<crate::talisman::Plan>>,
     pub detail_panel: Option<crate::matcher::RectI>,
     listening_for_alt: bool,
@@ -772,6 +773,7 @@ impl Direct2DOverlay {
                 rim_records: Vec::new(),
                 affix_style: AffixStyle::default(),
                 affix_details: false,
+                always_show_details: false,
                 talisman_plan: None,
                 detail_panel: None,
                 listening_for_alt: false,
@@ -830,6 +832,29 @@ impl Direct2DOverlay {
         false
     }
 
+    pub fn set_always_show_details(&mut self, always: bool) -> bool {
+        if self.always_show_details == always {
+            return false;
+        }
+        self.always_show_details = always;
+        self.affix_details = false;
+        unsafe {
+            if always {
+                let _ = UnregisterHotKey(self.hwnd, HK_AFFIX_DETAILS);
+            } else {
+                let _ = RegisterHotKey(self.hwnd, HK_AFFIX_DETAILS, MOD_NOREPEAT, VK_F8.0 as u32);
+            }
+        }
+        true
+    }
+
+    pub fn sync_affix_details(&mut self, has_card: bool) -> bool {
+        let open = has_card && (self.always_show_details || self.affix_details);
+        let changed = self.affix_details != open;
+        self.affix_details = open;
+        changed
+    }
+
     pub fn poll_events(&mut self, has_affix_tooltip: bool, can_cycle: bool) -> OverlayEvent {
         self.listen_for_alt(can_cycle && self.visible && self.window_shown);
         unsafe {
@@ -844,7 +869,7 @@ impl Direct2DOverlay {
                     let id = msg.wParam.0 as i32;
                     if id == HK_QUIT {
                         return OverlayEvent::Quit;
-                    } else if id == HK_AFFIX_DETAILS && self.visible {
+                    } else if id == HK_AFFIX_DETAILS && self.visible && !self.always_show_details {
                         if has_affix_tooltip {
                             self.affix_details = !self.affix_details;
                             changed = true;
@@ -1335,7 +1360,8 @@ impl Direct2DOverlay {
             } else if self.detail_panel.is_some() && affix_view.is_some_and(|v| v.rune_summary.is_some()) {
                 // A loose item is a single atomic group. Only suppress its
                 // duplicate summary if the whole panel actually fits.
-                format!("F8 收起  |  {} · {}", build.bd, variant.name)
+                let label = if self.always_show_details { "自动对照" } else { "F8 收起" };
+                format!("{label}  |  {} · {}", build.bd, variant.name)
             } else if !feedback.empty() {
                 let switch = affix_view.filter(|v| v.choices.len() > 1)
                     .map(|v| format!("{} · Alt 切换  |  ", single_line(&v.slot, 135)))
@@ -1345,9 +1371,11 @@ impl Direct2DOverlay {
                 if hidden_details > 0 {
                     // Keep the count ahead of the bounded status text. A
                     // visible panel has its own single omission notice.
-                    format!("F8 未展示 {hidden_details} 条  |  {switch}{summary}  |  {} · {}", build.bd, variant.name)
+                    let label = if self.always_show_details { "对照" } else { "F8" };
+                    format!("{label} 未展示 {hidden_details} 条  |  {switch}{summary}  |  {} · {}", build.bd, variant.name)
                 } else {
-                    let key = if self.affix_details { " · F8 收起" }
+                    let key = if self.always_show_details { "" }
+                        else if self.affix_details { " · F8 收起" }
                         else if affixes[0].is_some() { " · F8 对照" } else { "" };
                     format!("{switch}{summary}{key}  |  {} · {}", build.bd, variant.name)
                 }
@@ -1395,7 +1423,9 @@ impl Direct2DOverlay {
                 let left = 14.0;
                 let available = feedback.status_width(pill_w.ceil() as i32);
                 if pill_w > available as f32 {
-                    let key = if hidden_details > 0 { format!(" F8另{hidden_details}条") }
+                    let key = if self.always_show_details && hidden_details > 0 { format!(" 另{hidden_details}条") }
+                        else if self.always_show_details { String::new() }
+                        else if hidden_details > 0 { format!(" F8另{hidden_details}条") }
                         else if self.affix_details { " F8收起".into() }
                         else if affixes[0].is_some() { " F8对照".into() }
                         else { String::new() };

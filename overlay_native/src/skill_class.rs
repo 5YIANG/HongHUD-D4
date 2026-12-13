@@ -58,6 +58,7 @@ fn catalog() -> Option<&'static Catalog> {
 
 #[derive(Default)]
 struct Slot {
+    surface: (usize, usize),
     pixels: Vec<u8>,
     owner: Option<CharacterClass>,
 }
@@ -65,14 +66,31 @@ struct Slot {
 impl Slot {
     fn read(&mut self, frame: &RimFrame<'_>, x: f32, scale: f32) -> Option<CharacterClass> {
         let center = x.round() as usize;
-        let green = |x: usize, y| frame.pixels[4 * (y * frame.width + x) + 1];
+        let green = |x: usize, y: usize| frame.pixels[4 * (y * frame.width + x) + 1];
         // The strokes are a pixel apart. Scaling and rounding the 1440p
         // positions misses them at 1600p.
         let (top, shadow, trough, end, gap) = match frame.height {
             1351 => (1210, 1216, 1291, 1295, 1296),
             1440 => (1290, 1295, 1377, 1380, 1382),
             1600 => (1434, 1439, 1531, 1534, 1535),
-            _ => return None,
+            h => {
+                // Locate the alternating strokes near the scaled rail. Their
+                // separation rounds independently of the icon center.
+                let row = |inset: f32| h - (inset * scale).round() as usize;
+                let top = row(120.);
+                let trough = row(50.4);
+                let columns = [center - 12, center, center + 12];
+                let agrees = |y, z, delta| columns.iter()
+                    .filter(|&&sx| green(sx, y).saturating_sub(green(sx, z)) >= delta)
+                    .count() >= 2;
+                let shadow = row(115.);
+                let top = (top - 1..=top + 1).find(|&y| agrees(y, shadow, 24))?;
+                let trough = (trough - 2..=trough + 2).find(|&y| {
+                    agrees(y - 1, y, 18) && agrees(y + 1, y, 18)
+                })?;
+                let end = (trough + 2..=trough + 4).find(|&y| agrees(y, y + 1, 18))?;
+                (top, shadow, trough, end, end + 1)
+            }
         };
         // Verify the top rail and the three alternating bottom strokes of
         // this particular key. A tooltip may hide all five other keys.
@@ -110,8 +128,12 @@ impl Slot {
                 &frame.pixels[start..start + stride]
             })
         };
-        if self.pixels.len() != bytes || !self.pixels.chunks_exact(stride).eq(rows()) {
+        let surface = (frame.width, frame.height);
+        if self.surface != surface || self.pixels.len() != bytes
+            || !self.pixels.chunks_exact(stride).eq(rows())
+        {
             let db = catalog()?;
+            self.surface = surface;
             let size = 52. * scale;
             self.owner =
                 icon_candidate::<false>(frame, &db.items, x, y, size).and_then(|(icon, score)| {
@@ -146,7 +168,9 @@ impl Reader {
     pub(crate) fn read(&mut self, pixels: &[u8], width: usize, height: usize) -> Vote {
         // Confirmed centered Simplified Chinese mouse layout only. Other
         // layouts keep the existing weapon-slot and resource detectors.
-        if width != 2560 || !matches!(height, 1351 | 1440 | 1600) || pixels.len() != width * height * 4 {
+        if !(900..=2160).contains(&height) || width < height
+            || width.checked_mul(height * 4) != Some(pixels.len())
+        {
             return Vote::NoIcon;
         }
         let f = RimFrame {
@@ -157,7 +181,7 @@ impl Reader {
         let scale = height as f32 / 1152.;
         let mut vote = Vote::NoIcon;
         for (i, slot) in self.0.iter_mut().enumerate() {
-            let x = 1280. + (i as f32 - 2.5) * 67.35 * scale;
+            let x = width as f32 * 0.5 + (i as f32 - 2.5) * 67.35 * scale;
             if let Some(class) = slot.read(&f, x, scale) {
                 if vote != Vote::NoIcon && vote != Vote::Skill(class) {
                     return Vote::Conflict;
@@ -202,6 +226,24 @@ mod tests {
             dst[a..a + 72 * 4].copy_from_slice(&src[a..a + 72 * 4]);
         }
         dst
+    }
+
+    #[test]
+    fn restored_bar_identifies_without_panel_or_globe() {
+        let mut img = image::open("tests/fixtures/class/restored-bar.png").unwrap().into_rgba8();
+        for pixel in img.pixels_mut() { pixel.0.swap(0, 2); }
+        let mut r = Reader::default();
+        assert_eq!(r.read(img.as_raw(), 2542, 1333), Vote::Skill(Barbarian));
+        for w in [1920, 3440] {
+            let mut centered = image::RgbaImage::new(w, 1333);
+            image::imageops::replace(&mut centered, &img, (w as i64 - 2542) / 2, 0);
+            assert_eq!(r.read(centered.as_raw(), w as usize, 1333), Vote::Skill(Barbarian));
+        }
+        let mut no_top = img.clone();
+        no_top.as_mut()[..1201 * 2542 * 4].fill(0);
+        assert_eq!(r.read(no_top.as_raw(), 2542, 1333), Vote::NoIcon);
+        img.as_mut()[1274 * 2542 * 4..].fill(0);
+        assert_eq!(r.read(img.as_raw(), 2542, 1333), Vote::NoIcon);
     }
 
     #[test]

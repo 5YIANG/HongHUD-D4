@@ -213,6 +213,34 @@ impl Change {
     }
 }
 
+// JPEG and antialiasing can leave just a few bright points in
+// small red type. Require saturated ink across the number and label,
+// away from the adjacent lines, with at least one bright stroke.
+fn compact_red_row(pixels: &[u8], pitch: usize, r: crate::matcher::RectI) -> bool {
+    if !(8..=16).contains(&r.h) || r.w < 3 * r.h || r.x < 0 || r.y < 0
+        || pitch == 0 || (r.x + r.w) as usize > pitch || (r.y + r.h) as usize > pixels.len() / 4 / pitch
+    {
+        return false;
+    }
+    let mut bright = false;
+    let mut bands = [0; 3];
+    let mut rows = 0;
+    for y in r.y + 1..r.y + r.h - 1 {
+        let start = (y as usize * pitch + r.x as usize) * 4;
+        let mut ink = false;
+        for (x, p) in pixels[start..start + r.w as usize * 4].chunks_exact(4).enumerate() {
+            if p[2] >= 100 && p[0].max(p[1]) < p[2] / 2 {
+                bright |= p[2] >= 120;
+                bands[x * 3 / r.w as usize] += 1;
+                ink = true;
+            }
+        }
+        rows += i32::from(ink);
+    }
+    bright && rows >= r.h / 3 && bands.iter().all(|&n| n >= r.h / 3)
+        && bands.iter().sum::<i32>() >= 2 * r.h
+}
+
 impl AffixView {
     pub(super) fn collect_changes(
         &mut self,
@@ -251,8 +279,21 @@ impl AffixView {
                 {
                     continue;
                 }
-                if r.y <= prev.y || r.y > prev.y + 2 * prev.h || !colored(line, false) {
+                if r.y <= prev.y || r.y > prev.y + 2 * prev.h {
                     break;
+                }
+                // Only a continuation of a verified red row can use the
+                // small-type fallback. Never use it to start a loss list.
+                if !colored(line, false) {
+                    let prior = self.changes.last().is_some_and(|c| {
+                        c.signed < 0 && lines[c.line].rect == prev && colored(&lines[c.line], false)
+                    });
+                    let local = translated(r, (-job.crop.x, -job.crop.y));
+                    if !prior || (r.x - prev.x).abs() > r.h
+                        || !compact_red_row(&job.pixels, job.crop.w as usize, local)
+                    {
+                        break;
+                    }
                 }
                 losses = Some(r);
                 true
@@ -471,6 +512,33 @@ mod tests {
         let mut out = Vec::new();
         focus.append_comparison(equipped, &mut out);
         out
+    }
+
+    #[test]
+    fn compact_loss_requires_distributed_red_strokes() {
+        let r = RectI { x: 0, y: 0, w: 60, h: 12 };
+        let mut pixels = vec![0; 60 * 12 * 4];
+        let paint = |buf: &mut [u8], x, y, red| {
+            let i: usize = (y * 60usize + x) * 4usize;
+            buf[i + 2] = red;
+        };
+        for x in [2usize, 4, 22, 24, 42, 44] {
+            for y in 3usize..9 {
+                paint(&mut pixels, x, y, 105);
+            }
+        }
+        assert!(!compact_red_row(&pixels, 60, r));
+        paint(&mut pixels, 2, 5, 130);
+        assert!(compact_red_row(&pixels, 60, r));
+        assert!(!compact_red_row(&pixels[..600], 60, r));
+        let mut gray = pixels.clone();
+        for p in gray.chunks_exact_mut(4) { p[1] = p[2]; }
+        assert!(!compact_red_row(&gray, 60, r));
+        for row in pixels.chunks_exact_mut(60 * 4) { row[40 * 4..].fill(0); }
+        assert!(!compact_red_row(&pixels, 60, r));
+        pixels.fill(0);
+        for x in 0usize..60 { paint(&mut pixels, x, 1, 125); }
+        assert!(!compact_red_row(&pixels, 60, r));
     }
 
     #[test]
@@ -693,7 +761,7 @@ mod tests {
                     missing.remove(i);
                 }
                 println!("smith missing loss rows={missing:?}");
-                assert!(changes.iter().any(|s| s == "减少 216  点全元素抗性"));
+                assert!(missing.is_empty(), "missing red losses: {missing:?}");
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(10));

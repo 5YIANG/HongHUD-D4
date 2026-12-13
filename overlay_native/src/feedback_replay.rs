@@ -142,6 +142,22 @@ fn offscreen_smith_feedback() {
     check();
     overlay.set_window_active(false);
 
+    // Use the offscreen layer without registering a system-wide shortcut.
+    overlay.always_show_details = true;
+    assert!(overlay.sync_affix_details(true));
+    assert!(!overlay.sync_affix_details(true));
+    draw(&mut overlay);
+    assert_ne!(unsafe { GetPixel(overlay.mem_dc, x, y) }.0, before);
+    assert!(overlay.sync_affix_details(false));
+    assert!(!overlay.affix_details);
+    assert!(overlay.sync_affix_details(true));
+    overlay.always_show_details = false;
+    assert!(overlay.sync_affix_details(false));
+    assert!(!overlay.sync_affix_details(true));
+    hotkey(&mut overlay, HK_AFFIX_DETAILS);
+    assert!(overlay.affix_details);
+    overlay.set_window_active(false);
+
     // The right-hand card mentions life only in the list of lost stats.
     // Read the same pixels with one known target, then an incomplete import.
     let mut life = targets;

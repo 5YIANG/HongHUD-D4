@@ -422,12 +422,12 @@ impl<'a> ClassFrame<'a> {
         self.resource_rim(center) && self.hud_center() == Some(center)
     }
 
-    // Confirmed centered mouse panels at native resolution only. With an
+    // Mouse panels are anchored to the right client edge. With an
     // empty bar, opening these panels hides the resource globe but leaves
     // the class emblem visible, even on an inactive tab.
     fn class_tab(self) -> Option<CharacterClass> {
         use CharacterClass::*;
-        if self.width != 2560 || !matches!(self.height, 1351 | 1440) || !self.character_panel_visible() {
+        if self.height < 900 || !self.character_panel_visible() {
             return None;
         }
         // 13 by 14 samples, three pixels apart. Selected and inactive variants
@@ -440,53 +440,53 @@ impl<'a> ClassFrame<'a> {
             (Warlock, [0x000, 0x100, 0x008, 0x468, 0x7d0, 0x644, 0x454,
                        0x5fe, 0x102, 0x100, 0x510, 0x0a4, 0x028, 0x000]),
         ];
-        // Measured in maximized 2560x1351 client areas.
-        const WINDOWED: [(CharacterClass, [u16; 14]); 2] = [
-            (Barbarian, [0, 0x110, 0, 0x208, 0x444, 0x8e2, 0x7fc,
-                         0x3f8, 0x040, 0x0e0, 0x150, 0x1b0, 0x0a0, 0]),
-            (Warlock, [0, 0x110, 0, 0x444, 0x754, 0x2e8, 0x44c,
-                       0x5f4, 0x514, 0x514, 0x410, 0x208, 0, 0]),
-        ];
-        let (left, top, emblems) = if self.height == 1351 {
-            (2291, 16, &WINDOWED[..])
-        } else {
-            (2275, 18, &EMBLEMS[..])
-        };
-        let mut rows = [0u16; 14];
-        for (y, row) in rows.iter_mut().enumerate() {
-            let start = ((top + y * 3) * self.width + left) * 4 + 1;
+        // Map the centers of the reference pixels from the right edge.
+        // Contrast survives filtering of thin strokes better than counting
+        // pixels crossing a fixed threshold. No resized frame or allocation.
+        let scale = self.height as f32 / 1440.0;
+        let mut ink = [0i32; 3];
+        let mut total = 0;
+        for y in 0..14 {
+            let row = ((18.5 + 3.0 * y as f32) * scale) as usize * self.width;
             for x in 0..13 {
-                *row |= u16::from(self.pixels[start + x * 12] > 98) << x;
+                let inset = ((284.5 - 3.0 * x as f32) * scale).ceil() as usize;
+                let col = self.width.checked_sub(inset)?;
+                let green = i32::from(self.pixels[(row + col) * 4 + 1]);
+                total += green;
+                for (sum, (_, mask)) in ink.iter_mut().zip(&EMBLEMS) {
+                    if mask[y] & (1 << x) != 0 { *sum += green; }
+                }
             }
         }
-        emblems.iter().find_map(|&(class, expected)| {
-            let distance: u32 = rows.iter().zip(expected).map(|(a, b)| (a ^ b).count_ones()).sum();
-            (distance <= 6).then_some(class)
-        })
+        let mut scores = [0, 1, 2].map(|i| {
+            let (class, mask) = EMBLEMS[i];
+            let sum = ink[i];
+            let count = mask.iter().map(|row| row.count_ones() as i32).sum::<i32>();
+            (sum / count - (total - sum) / (13 * 14 - count), class)
+        });
+        scores.sort_unstable_by_key(|s| -s.0);
+        let [(best, class), (second, _), _] = scores;
+        (best >= 49 && best - second >= 20).then_some(class)
     }
 
     pub(crate) fn character_panel_visible(self) -> bool {
         // On wider windows the right-side panel can leave both globes visible.
         // Its red close button has a bright cross between the two red edges.
         let x = self.width as f32 / self.scale - 21.0;
-        // At native 1440p the old outer samples land one pixel outside
-        // the curved left rim. Keep other layouts on their original offsets.
-        let rows = if self.width == 2560 && matches!(self.height, 1351 | 1440) {
-            [72.0, 74.0, 88.0]
-        } else {
-            [70.0, 74.0, 90.0]
-        };
+        // Pixel rounding can move the outer samples off the curved rim.
+        // Count each band once, even when both nearby rows match.
+        let rows = [[70.0, 72.0], [74.0, 74.0], [90.0, 88.0]];
         let [r, g, b] = self.rgb(x, 80.0);
         r >= 130
             && g >= 115
             && b >= 95
             && rows
                 .into_iter()
-                .filter(|&y| {
-                    [-10.0, 10.0].into_iter().all(|dx| {
+                .filter(|band| {
+                    band.iter().any(|&y| [-10.0, 10.0].into_iter().all(|dx| {
                         let [r, g, b] = self.rgb(x + dx, y);
                         r >= 85 && r - g >= 35 && r - b >= 35
-                    })
+                    }))
                 })
                 .count()
                 >= 2
@@ -903,6 +903,127 @@ mod tests {
                 assert_eq!(ClassFrame::new(&covered, 2560, 1440).unwrap().class_tab(), None);
                 img[2560 * 30 * 4..2560 * 51 * 4].fill(0);
                 assert_eq!(ClassFrame::new(&img, 2560, 1440).unwrap().class_tab(), None);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "Foreground game with an open character panel and HONGHUD_EXPECT_CLASS"]
+    fn live_client_emblem() {
+        verify_live_class("emblem", |f| f.class_tab());
+    }
+
+    #[test]
+    #[ignore = "Foreground game with a visible skill bar and HONGHUD_EXPECT_CLASS"]
+    fn live_client_bar() {
+        use crate::skill_progress::identity::{Reader, Vote};
+        let mut reader = Reader::default();
+        verify_live_class("bar", |f| match reader.read(f.pixels, f.width, f.height) {
+            Vote::Skill(class) => Some(class),
+            Vote::NoIcon => None,
+            Vote::Conflict => panic!("conflicting action bar"),
+        });
+    }
+
+    fn verify_live_class(source: &str, mut read: impl FnMut(ClassFrame<'_>) -> Option<CharacterClass>) {
+        use crate::capture::{get_foreground_diablo, CaptureStatus, ScreenCapturer};
+        use windows::Win32::UI::HiDpi::GetDpiForWindow;
+        let expected = std::env::var("HONGHUD_EXPECT_CLASS").unwrap();
+        unsafe {
+            let _ = crate::SetProcessDpiAwarenessContext(crate::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            crate::RoInitialize(crate::RO_INIT_SINGLETHREADED).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut capture = ScreenCapturer::new(false);
+        let mut buf = Vec::new();
+        let mut tracker = ClassTracker::default();
+        let mut hits = 0;
+        let mut last_target = None;
+        let mut require_return = std::env::var_os("HONGHUD_TEST_REFOCUS").is_some();
+        let mut saw_background = false;
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(120));
+            let foreground = get_foreground_diablo();
+            if foreground != last_target {
+                tracker.interrupt_sampling();
+                if require_return && foreground.is_none() && hits >= 3 {
+                    assert_eq!(tracker.confirmed().map(CharacterClass::id), Some(expected.as_str()));
+                    saw_background = true;
+                    capture.detach();
+                    eprintln!("background retained {expected}");
+                }
+                if saw_background && foreground.is_some() {
+                    assert_eq!(tracker.confirmed().map(CharacterClass::id), Some(expected.as_str()));
+                    require_return = false;
+                }
+                hits = 0;
+                last_target = foreground;
+            }
+            let Some(target) = foreground else { continue };
+            capture.attach_window(target);
+            if !matches!(capture.grab(&mut buf), CaptureStatus::NewFrame) { continue; }
+            let f = ClassFrame::new(&buf, target.width, target.height).unwrap();
+            let Some(class) = read(f) else {
+                hits = 0;
+                continue;
+            };
+            tracker.update(f, Instant::now(), false);
+            if hits < 3 { eprintln!("{} {}x{} dpi={} {source}={class:?} confirmed={:?}",
+                capture.backend(), target.width, target.height,
+                unsafe { GetDpiForWindow(target.hwnd) }, tracker.confirmed()); }
+            assert_eq!(class.id(), expected);
+            hits += 1;
+            if hits == 3 && !require_return {
+                assert_eq!(tracker.confirmed(), Some(class));
+                return;
+            }
+        }
+        panic!("Only {hits} readable {source} frames");
+    }
+
+    #[test]
+    fn restored_window_requires_an_unobstructed_panel() {
+        let mut tracker = ClassTracker::default();
+        let now = Instant::now();
+        for (ms, visible, expected) in [
+            (0, false, None), (120, true, None), (240, true, Some(Barbarian)),
+            (360, false, Some(Barbarian)),
+        ] {
+            let name = if visible { "restored-tab" } else { "restored-covered" };
+            let mut img = image::open(format!("tests/fixtures/class/{name}.png")).unwrap().into_rgba8();
+            for pixel in img.pixels_mut() { pixel.0.swap(0, 2); }
+            let f = ClassFrame::new(img.as_raw(), 2542, 1333).unwrap();
+            assert_eq!(f.class_tab(), visible.then_some(Barbarian));
+            tracker.update(f, now + Duration::from_millis(ms), false);
+            assert_eq!(tracker.confirmed(), expected);
+        }
+    }
+
+    #[test]
+    fn right_anchored_tabs_survive_client_resize() {
+        use image::imageops::{crop_imm, resize, FilterType};
+        use CharacterClass::*;
+        for (name, class) in [
+            ("tab-paladin-tree", Paladin),
+            ("tab-tree-side", Barbarian),
+            ("tab-eternal-warlock-tree", Warlock),
+            ("window-warlock", Warlock),
+            ("window-tree", Barbarian),
+        ] {
+            let mut source = image::open(format!("tests/fixtures/class/{name}.png")).unwrap().into_rgba8();
+            for pixel in source.pixels_mut() { pixel.0.swap(0, 2); }
+            let corner = crop_imm(&source, source.width() - 360, 0, 360, 135).to_image();
+            for (w, h) in [(1920, 1080), (1600, 900), (3440, 1440), (1920, 1200), (3840, 2160)] {
+                let scaled = |n: u32| (n * h + source.height() / 2) / source.height();
+                let patch = resize(&corner, scaled(360), scaled(135), FilterType::Triangle);
+                let mut img = image::RgbaImage::new(w, h);
+                image::imageops::replace(&mut img, &patch, (w - patch.width()).into(), 0);
+                let read = |img: &image::RgbaImage| {
+                    ClassFrame::new(img.as_raw(), w as usize, h as usize).unwrap().class_tab()
+                };
+                assert_eq!(read(&img), Some(class), "{name} {w}x{h}");
+                img.as_mut()[..(w * scaled(65) * 4) as usize].fill(0);
+                assert_eq!(read(&img), None);
             }
         }
     }
