@@ -29,6 +29,41 @@ function panel() {
 
 const legacy = {bd:'25BM', class:'Barbarian', variants:[{name:'开荒', nodes:[]}]};
 
+test('world boss settings, preview and schedule stay independent of guide selection', () => {
+  const {context, elements:e, messages} = panel();
+  context.bossSettings(5,false,false);
+  const at = Math.floor(new Date(2026,11,15,23,45).getTime()/1000);
+  context.bossTick(at-300,at,12600,at,false);
+  assert.equal(e['boss-clock'].textContent,'00:05:00');
+  assert.equal(e['boss-btn'].dataset.alert,'true');
+  assert.equal(e['boss-list'].children.length,3);
+  assert.equal(e['boss-list'].children[0].textContent,'明天');
+  context.bossTick(at,at+12600,12600,at,false);
+  assert.equal(e['boss-clock'].textContent,'预计已刷新');
+  assert.equal(e['boss-time'].textContent,'03:30:00');
+  context.bossTick(at+60,at+12600,12600,null,false);
+  assert.equal(e['boss-btn'].dataset.alert,'false');
+  e['boss-lead'].value = '0';
+  e['boss-lead'].onchange();
+  assert.deepEqual(messages.shift(),{boss:{lead:0,sound:false,pinned:false}});
+  context.bossSettings(0,false,false);
+  assert.ok(e['boss-sound'].disabled);
+  e['boss-pinned'].checked = true;
+  e['boss-pinned'].onchange();
+  assert.deepEqual(messages.shift(),{boss:{lead:0,sound:false,pinned:true}});
+  context.bossSettings(60,true,false,true);
+  context.bossTick(at+90,at+12600,12600,null,false);
+  assert.equal(e['boss-status'].textContent,'提前 1 小时提醒');
+  assert.equal(e['boss-pinned'].checked,true);
+  assert.equal(e['boss-lead'].value,'60');
+  e['boss-preview'].onclick();
+  assert.deepEqual(messages.shift(),{boss:'preview'});
+  context.bossTick(at+61,at+12600,12600,null,true);
+  assert.equal(e['boss-clock'].textContent,'提醒预览');
+  context.bossSettings(0,false,true);
+  assert.equal(e['boss-error'].hidden,false);
+});
+
 test('class hint follows the active skills tab, variant and build, including an old cache', () => {
   const {context, elements} = panel();
   const hint = elements['class-hint'];
@@ -93,6 +128,20 @@ test('partial import exposes raw unknown slot as text, leaves skills available a
   assert.equal(elements.restore.hidden,true);
 });
 
+test('returning from a refresh offer keeps the active plan and boss clock', () => {
+  const {context, elements, messages} = panel();
+  context.show(legacy,0,21,true,null);
+  context.offerPlans(3,'25BM','刷新',['方案一','方案二'],[],true);
+  context.bossTick(100,165,12600,165,false);
+  elements['offer-back'].onclick();
+  assert.deepEqual(messages.shift(),{offer_ticket:3});
+  context.dismissOffer();
+  assert.equal(elements.variants.value,'0');
+  assert.equal(elements.refresh.disabled,false);
+  assert.equal(elements['boss-clock'].textContent,'00:01:05');
+  assert.equal(messages.length,0);
+});
+
 test('duplicate display names remain distinguishable by source position and offer ticket', () => {
   const {context, elements, messages} = panel();
   context.show(legacy,0,21,true,null);
@@ -133,7 +182,7 @@ if (process.env.D4_IMPORT_EXPORT) test('render all exported sessions offline in 
   await page.setContent(read('panel.html')
     .replace('__BRAND_ICON__',read('../../brand/variants-3d-open/app-black.svg','base64'))
     .replace('__WORDMARK__',read('../../brand/variants-3d-open/wordmark.svg','base64'))
-    .replace('__APP_VERSION__','0.0.5').replace('/* PANEL_CSS */',css).replace('/* PANEL_JS */',js));
+    .replace('__APP_VERSION__','0.0.6').replace('/* PANEL_CSS */',css).replace('/* PANEL_JS */',js));
   await page.evaluate(args=>loadCatalogs(...args), ['panel-meta','skilltree_zhCN','skills_zhCN']
     .map(f=>require('../../data/'+f+'.json')));
   const files = fs.readdirSync(dir).filter(name => /^[a-zA-Z0-9]+-\d+\.json$/.test(name));

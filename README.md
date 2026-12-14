@@ -2,13 +2,17 @@
 
 <img src="brand/honghud-preview.png" alt="HongHUD" width="300">
 
-v0.0.5 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内对照装备双卡、技能树、巅峰盘和战争计划。部分职业机制、佣兵和镶嵌内容也支持对照。详见[使用说明](docs/player-guide.md)和[验收范围](docs/highlight-roadmap.md)。
+v0.0.6 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内对照装备双卡、技能树、巅峰盘和战争计划。部分职业机制、佣兵和镶嵌内容也支持对照。详见[使用说明](docs/player-guide.md)和[验收范围](docs/highlight-roadmap.md)。
 
 在「装备 → 目标装备 → 目标词条」勾选核心词条，游戏内会以金色高亮。对比两件装备时，双方均高亮的同名词条会用同色色带连接。便携版可点「检查更新」，发现新版后点「更新并重启」。
 
 ## 使用测试包
 
-完整解压 ZIP，双击 `HongHUD-D4.exe`。输入配装编号（例如 `25BM`）或公开分享链接，导入后选择与角色对应的配装和变体。在线导入需要网络。导入的攻略、收藏和各自上次使用的方案保存在当前 Windows 用户的 `%LOCALAPPDATA%\HongHUD-D4`。
+点击顶栏「世界 Boss」查看本地时间表、选择提前提醒和试听系统提示音。默认提前 5 分钟静默提醒，最长可提前 1 小时。开启「游戏内常驻倒计时」后，本场开始时会自动切换到下一场。时间按常规周期离线推算，详见[使用说明](docs/player-guide.md)。
+
+完整解压 ZIP，双击 `Start-HongHUD.bat` 或 `HongHUD-D4.exe`。在源码目录中，启动脚本会打开本目录最近一次构建的版本。切换版本前请先退出旧版助手。
+
+输入配装编号（例如 `25BM`）或公开分享链接，导入后选择与角色对应的配装和变体。在线导入需要网络。导入的攻略、收藏和各自上次使用的方案保存在当前 Windows 用户的 `%LOCALAPPDATA%\HongHUD-D4`。
 
 在「我的攻略」按职业筛选，点击星标收藏常用攻略。小窗口从左上角打开「攻略库」。点击已保存的攻略可离线切换。
 
@@ -51,7 +55,7 @@ $stage = Get-Content dist/last-build.txt
 
 GitHub Release 提供未签名的 Windows ZIP 和 SHA-256 校验文件。需要商店签名版本时，可从 [Microsoft Store](https://apps.microsoft.com/detail/9NJB0SHCMS8P) 安装。
 
-在 Windows x64 开发环境配置 Rust 工具链、对应链接器及 Windows 资源编译器（GNU 使用 windres，MSVC 使用 rc.exe）、PowerShell 7（或 Windows PowerShell 5.1）和 Microsoft VC 运行库后，从仓库根目录运行 `./scripts/Build-HongHUD.ps1`。脚本按 Cargo 锁文件构建程序，校验上游运行时归档，默认生成轻量包 `dist/HongHUD-D4-v0.0.5-test-windows-x64.zip`（使用系统 WebView2）和 SHA-256 文件；如需内嵌固定版本 WebView2，运行 `./scripts/Build-HongHUD.ps1 -Offline` 生成 `dist/HongHUD-D4-v0.0.5-test-windows-x64-offline.zip`（可通过 `-Version` 指定版本号）。
+在 Windows x64 开发环境配置 Rust 工具链、对应链接器及 Windows 资源编译器（GNU 使用 windres，MSVC 使用 rc.exe）、PowerShell 7（或 Windows PowerShell 5.1）和 Microsoft VC 运行库后，从仓库根目录运行 `./scripts/Build-HongHUD.ps1`。脚本按 Cargo 锁文件构建程序，校验上游运行时归档，默认生成轻量包 `dist/HongHUD-D4-v0.0.6-test-windows-x64.zip`（使用系统 WebView2）和 SHA-256 文件；如需内嵌固定版本 WebView2，运行 `./scripts/Build-HongHUD.ps1 -Offline` 生成 `dist/HongHUD-D4-v0.0.6-test-windows-x64-offline.zip`（可通过 `-Version` 指定版本号）。
 
 装备模型与字典来自 PaddlePaddle PP-OCRv6 tiny，许可证随模型提供。游戏界面图标和配装数据来自暗黑核公开资源。
 

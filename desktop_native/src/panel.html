@@ -11,6 +11,10 @@
 <header class="brandbar">
   <button id="shelf-toggle" class="quiet" aria-controls="shelf" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>攻略库</button>
   <div class="brand"><img class="app-icon" src="data:image/svg+xml;base64,__BRAND_ICON__" alt=""><div><img class="wordmark" src="data:image/svg+xml;base64,__WORDMARK__" alt="HongHUD"><small>洪哥暗黑4助手</small></div></div>
+  <button id="boss-btn" aria-haspopup="dialog" aria-controls="boss-dialog" title="查看世界 Boss 时间表和提醒设置">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20q2 3 4 0M12 1v2"/></svg>
+    世界 Boss <strong id="boss-clock">--:--:--</strong>
+  </button>
   <div class="brand-side"><span id="highlight" hidden><kbd>F9</kbd> <span id="visibility">高亮状态待确认</span></span><span class="version">__APP_VERSION__</span><button class="quiet" id="update-btn">检查更新</button><button class="quiet" id="settings-btn" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>设置</button></div>
 </header>
 <div id="update-message" role="status" hidden></div>
@@ -86,6 +90,28 @@
   <div id="history" hidden><span class="caption">上次识别</span><span id="last-match">等待首次游戏内识别</span></div>
   <button id="recover" class="quiet" hidden>重新启动</button>
 </footer>
+<dialog id="boss-dialog" class="surface" aria-labelledby="boss-title">
+  <form method="dialog">
+    <div class="section-heading"><h2 id="boss-title">世界 Boss</h2><button class="quiet">关闭</button></div>
+    <div class="boss-count"><span id="boss-next"></span><strong id="boss-time"></strong></div>
+    <p id="boss-status" role="status"></p>
+    <div id="boss-list" aria-label="后续三场"></div>
+    <label class="settings-select" for="boss-lead">提前提醒
+      <select id="boss-lead" disabled>
+        <option value="0">关闭提醒</option><option value="1">1 分钟</option><option value="5" selected>5 分钟</option>
+        <option value="10">10 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option>
+        <option value="60">1 小时</option>
+      </select>
+    </label>
+    <div class="section-heading">
+      <label class="check-option"><input type="checkbox" disabled id="boss-sound">播放系统提示音</label>
+      <button type="button" class="quiet" id="boss-preview">预览提醒</button>
+    </div>
+    <label class="check-option"><input type="checkbox" disabled id="boss-pinned">游戏内常驻倒计时</label>
+    <p id="boss-error" role="alert" hidden>设置保存失败，已恢复原设置。</p>
+    <p class="settings-detail">开启高亮后，小地图时钟下方会显示提醒，最后一分钟持续发光。常驻倒计时在本场开始时切到下一场。提示音每场只响一次。每 3 小时 30 分推算一次，以游戏地图为准。</p>
+  </form>
+</dialog>
 <dialog id="settings" class="surface" aria-labelledby="settings-title">
   <form method="dialog">
     <div class="section-heading"><h2 id="settings-title">设置</h2><button class="quiet">关闭</button></div>

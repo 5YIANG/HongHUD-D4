@@ -1,6 +1,6 @@
 ﻿param(
     [string]$Cache = (Join-Path ([IO.Path]::GetTempPath()) 'honghud-native-spike'),
-    [string]$Version = 'v0.0.5',
+    [string]$Version = 'v0.0.6',
     [switch]$StageOnly,
     [switch]$Offline
 )
@@ -84,6 +84,7 @@ Copy-Item "$root/LICENSE" $stage
 Copy-Item "$root/NOTICE.md" $stage
 Copy-Item "$root/docs/player-guide.md" "$stage/使用说明.md"
 Copy-Item "$root/Start-HongHUD-D4.bat" $stage
+Copy-Item "$root/Start-HongHUD.bat" $stage
 [IO.File]::WriteAllText("$dist/last-build.txt",$stage)
 if($StageOnly){Write-Output $stage;return}
 $zipName = if ($Offline) { "HongHUD-D4-$Version-test-windows-x64-offline.zip" } else { "HongHUD-D4-$Version-test-windows-x64.zip" }

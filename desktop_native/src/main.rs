@@ -39,6 +39,7 @@ use url::Url;
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 mod update;
+mod world_boss;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 enum Action {
@@ -327,6 +328,7 @@ fn run() -> Result<()> {
     let mut offered = None::<Value>;
     let mut remote = None::<WebView>;
     let mut next_status = Instant::now();
+    let mut boss = world_boss::Timer::new(&home);
     let mut last_text = String::new();
     let mut startup = std::env::args().skip_while(|a| a != "--import").nth(1);
     events.run(move |event,_,flow|{
@@ -359,6 +361,10 @@ fn run() -> Result<()> {
                 let Ok(cmd)=serde_json::from_str::<Value>(&raw) else{return;};
                 if cmd.get("build_key").is_some() && cmd["build_key"]!=engine.key {return;}
                 let ready=cmd["ready"]==true;
+                if ready || cmd.get("boss").is_some() {
+                    boss.command(&panel, &cmd);
+                    if !ready { return; }
+                }
                 if ready || cmd["update"].is_string() {
                     if update::configured() && !updating {
                         updating=true;
@@ -491,6 +497,7 @@ fn run() -> Result<()> {
             }
             Event::MainEventsCleared if Instant::now()>=next_status=>{
                 next_status=Instant::now()+Duration::from_millis(400);
+                boss.tick(&panel);
                 if let Some(e)=engine.start_error.take() {
                     diagnostics.record(Level::Error,"desktop_overlay_start_failed",&e);
                     ui(&panel,&format!("stopped({})",json!(format!("识别引擎启动失败（{e}）"))));

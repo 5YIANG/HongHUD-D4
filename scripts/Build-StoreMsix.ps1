@@ -52,7 +52,7 @@ try {
         '[Files]'
         foreach ($file in Get-ChildItem -LiteralPath $stagePath -File -Recurse) {
             $relative = [IO.Path]::GetRelativePath($stagePath, $file.FullName)
-            if ($relative -in 'Start-HongHUD-D4.bat','NOTICE.md') { continue }
+            if ($relative -in 'Start-HongHUD.bat','Start-HongHUD-D4.bat','NOTICE.md') { continue }
             '"{0}" "{1}"' -f $file.FullName, $relative
         }
         '"{0}\NOTICE.md" "NOTICE.md"' -f $root

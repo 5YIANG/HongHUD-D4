@@ -237,6 +237,22 @@ dialog::backdrop {background:#000a;backdrop-filter:blur(2px)}
 .settings-detail {color:var(--faint)}
 #details-help {margin:0 0 var(--s3) 26px;padding-bottom:var(--s3);border-bottom:1px solid var(--line)}
 #settings-feedback {color:var(--danger)}
+#boss-btn {color:var(--ivory);background:linear-gradient(110deg,#292216,#1b1814);border-color:var(--edge);font-size:var(--fs-sm);gap:var(--s2)}
+#boss-btn strong,#boss-dialog {font-variant-numeric:tabular-nums}
+#boss-btn strong {color:var(--accent-hi);font-size:var(--fs-md)}
+#boss-btn:hover,#boss-btn[data-alert=true] {border-color:var(--accent-hi);background:#533814}
+#boss-dialog {width:min(380px,94vw);margin:auto}
+.boss-count {display:grid;justify-items:center;color:var(--muted);padding-top:var(--s4)}
+#boss-time {font-size:32px;letter-spacing:.05em;color:var(--ivory)}
+#boss-status {text-align:center;color:var(--accent-hi);font-size:var(--fs-sm)}
+#boss-list {display:flex;justify-content:space-around;gap:var(--s2);margin:var(--s4) 0;padding:var(--s3) 0;border-block:1px solid var(--edge)}
+#boss-list span {display:grid;text-align:center;color:var(--muted);font-size:var(--fs-sm)}
+#boss-list strong {color:var(--text);font-size:var(--fs-md)}
+#boss-dialog .settings-select {justify-content:space-between}
+#boss-preview {color:var(--accent-hi)}
+#boss-error {color:var(--danger)}
+@media(max-width:880px){.brandbar {flex-wrap:wrap;padding-block:var(--s1)}#boss-btn {margin-left:auto}}
+@media(max-width:560px){.brandbar {gap:var(--s1)}#boss-btn {padding:0 var(--s2);gap:var(--s1)}#boss-btn svg,.brand .wordmark {display:none}.brand-side {width:100%;justify-content:flex-end}}
 
 /* 宽屏外壳：标题区与标签固定，列表和详情各自滚动 */
 @media (min-width:760px) {
