@@ -2,6 +2,10 @@
 
 Copyright © 2026 HongHUD (洪哥). All rights reserved.
 
+按[《贡献权利转让协议》](CONTRIBUTION-AGREEMENT.md)完成转让的原创贡献，其可转让著作财产权归项目原作者。贡献者保留署名权等依法不可转让的权利。公众许可和第三方权利不变。
+
+For original contributions assigned under the [Contribution Assignment Agreement](CONTRIBUTION-AGREEMENT.md), the original project author holds the transferred economic rights. Contributors retain attribution and other non-transferable rights. The public license and third-party rights remain unchanged.
+
 ---
 
 ## 中文说明

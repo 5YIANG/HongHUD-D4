@@ -73,9 +73,11 @@ cargo test --locked --release --manifest-path overlay_native/Cargo.toml --bin Ho
 
 ## 协作与发布流程
 
-1. **禁止直接向 `main` 推送日常改动**：所有功能开发、缺陷修复与文档更新均需从最新 `main` 切出独立分支（例如 `feat/...`、`fix/...`、`docs/...`）。
-2. **通过 PR + Squash 合入主线**：推送分支后向 `main` 发起 Pull Request，确认构建与单元测试（`cargo test --manifest-path overlay_native/Cargo.toml`）通过后，统一使用 **Squash and merge** 合并到 `main`，保持主线提交历史清晰线性。
-3. **CI 自动发布**：合并到 `main` 后，通过推送版本标签（例如 `git tag v0.0.2 && git push origin v0.0.2`）触发 GitHub Actions 自动编译打包并发布到 GitHub Releases。
+欢迎通过 Fork 提交改动，无需加入组织。请先阅读[贡献指南](CONTRIBUTING.md)，从最新主线创建独立分支，向本仓库的 `main` 提交 PR。
+
+外部贡献者请在 PR 模板中勾选[《贡献权利转让协议》](CONTRIBUTION-AGREEMENT.md)。你将本人原创贡献中可转让的著作财产权无偿转让给项目原作者，保留署名权。项目未来可能提供收费或闭源版本。公众仍按 [LICENSE](LICENSE) 使用源码。
+
+所有改动均需经过 PR。检查通过后，等待负责人 @hongge-ai 明确同意当前版本，再使用 **Squash and merge**。发布版本另需创建标签并审批[发布流程](docs/server-updates.md)。
 
 ## 工作原理与许可证
 
