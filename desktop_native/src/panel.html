@@ -117,6 +117,15 @@
     <div class="section-heading"><h2 id="settings-title">设置</h2><button class="quiet">关闭</button></div>
     <label class="check-option"><input id="always-show-details" type="checkbox" aria-describedby="details-help" disabled>一直显示装备词条对照</label>
     <p id="details-help" class="settings-detail">悬停装备时自动展开，移开后收起。关闭此项可用 F8 手动切换。</p>
+    <fieldset id="hellwyrm-options" disabled class="map-options" aria-describedby="hellwyrm-help">
+      <legend>地狱狂潮 · 蠕虫候选点</legend>
+      <div class="map-views">
+        <label class="check-option"><input id="hellwyrm-minimap" type="checkbox" disabled>小地图</label>
+        <label class="check-option"><input id="hellwyrm-world" type="checkbox" disabled>大地图</label>
+      </div>
+      <p id="hellwyrm-unavailable" class="settings-detail">本机缺少地图数据，请按使用说明安装后重启助手。</p>
+      <p hidden id="hellwyrm-help" class="settings-detail">金圈标出蠕虫候选点。视野内没有点时，小地图边缘的金色箭头指向最近的候选点。F9 控制地图和配装高亮。</p>
+    </fieldset>
     <label class="check-option"><input id="diagnostics-enabled" type="checkbox" aria-describedby="diagnostics-log" disabled>记录诊断日志（含运行日志与性能）</label>
     <label class="settings-select" for="diagnostics-max-mb">日志大小上限
       <select id="diagnostics-max-mb" disabled>

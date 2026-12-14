@@ -415,7 +415,9 @@ fn run() -> Result<()> {
                         }
                         _=>{}
                     }
-                }else if cmd.get(diagnostics_settings::DETAILS_KEY).is_some() || cmd.get(diagnostics_settings::ENABLED_KEY).is_some() || cmd.get(diagnostics_settings::MAX_MB_KEY).is_some(){
+                }else if [diagnostics_settings::DETAILS_KEY, diagnostics_settings::MINI_KEY,
+                    diagnostics_settings::WORLD_KEY, diagnostics_settings::ENABLED_KEY,
+                    diagnostics_settings::MAX_MB_KEY].iter().any(|&key| cmd.get(key).is_some()) {
                     let error = diagnostics.update(&cmd);
                     ui(&panel,&format!("diagnosticsSettings({})",diagnostics.panel_state(error)));
                 }else if cmd["restore"]==true && pending.is_none() && offered.is_none() {

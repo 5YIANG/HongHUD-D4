@@ -11,6 +11,7 @@ mod capture;
 mod character_class;
 mod desktop_session;
 mod feedback;
+mod hellwyrm;
 mod temper;
 mod icon_rim;
 mod matcher;
@@ -473,6 +474,7 @@ fn run_overlay(
         .and_then(Path::parent)
         .map(|path| path.join("hubs"))
         .unwrap_or_else(|| assets.clone());
+    let map_dir = desktop_dir.as_deref().and_then(Path::parent).map(|home| home.join("hellwyrm"));
     let mut desktop = desktop_dir.map(DesktopSession::new);
     // The desktop writes its selection before spawning the overlay.
     let (build, mut selection_key, mut revision, initial_variant, visible, style) =
@@ -501,6 +503,11 @@ fn run_overlay(
         .or_else(|| std::env::var_os("D4_RIM_DUMP").map(PathBuf::from))
         .and_then(|dir| RimDumper::new(&dir).ok());
     let mut overlay = Direct2DOverlay::new(sw as i32, sh as i32, variant_names)?;
+    if let Some(dir) = map_dir.as_deref() {
+        if let Err(e) = overlay.hellwyrm.start(dir) {
+            telemetry::event(Level::Warn, "hellwyrm_unavailable", e);
+        }
+    }
     overlay.variant_idx = initial_variant;
     overlay.visible = visible;
     overlay.affix_style = style;
@@ -609,7 +616,10 @@ fn run_overlay(
             selection_error = Some("无法读取最新配装，已暂停高亮".to_owned());
             reset_context = true;
         }
-        if overlay.set_always_show_details(desktop.is_some() && telemetry::always_show_details()) {
+        let settings = telemetry::desktop_settings();
+        let map_options_changed = overlay.hellwyrm.set_options(settings.hellwyrm);
+        need_redraw |= map_options_changed;
+        if overlay.set_always_show_details(desktop.is_some() && settings.always_show_details) {
             need_redraw = true;
             affix_help_until = None;
         }
@@ -678,6 +688,7 @@ fn run_overlay(
             drag_settle = DragSettle::default();
             equipment_pointer = None;
             frame_ready = false;
+            overlay.hellwyrm.clear();
             paragon_view = None;
             expertise_view = None;
             shards = None;
@@ -789,8 +800,21 @@ fn run_overlay(
         };
         let usable = frame_ready && dimensions_match && !matches!(status, CaptureStatus::Error);
         let previous_class = class_tracker.confirmed();
+        if !usable || !overlay.visible {
+            need_redraw |= overlay.hellwyrm.clear();
+        }
         if !usable {
             scene_tracker = SceneTracker::default();
+        } else if !new_frame && overlay.visible && overlay.hellwyrm.enabled() {
+            // WGC may deliver no more pixels while the map stays stationary.
+            if map_options_changed || matches!(event, OverlayEvent::Changed) {
+                let class = ClassFrame::new(frame.pixels, frame.width, frame.height);
+                let scene = class.map_or(Scene::Unknown, |c| scene::classify(&frame, c));
+                let hud = scene == Scene::Idle && class.is_some_and(|c| c.hud_center().is_some());
+                need_redraw |= overlay.hellwyrm.observe(&frame, scene, hud, now);
+            } else {
+                need_redraw |= overlay.hellwyrm.poll(&frame, now);
+            }
         } else if new_frame {
             let class_frame = ClassFrame::new(frame.pixels, frame.width, frame.height);
             let observed = {
@@ -798,6 +822,11 @@ fn run_overlay(
                 class_frame.map_or(Scene::Unknown, |class| scene::classify(&frame, class))
             };
             scene_tracker.observe_frame(observed, class_frame);
+            if overlay.visible && overlay.hellwyrm.enabled() {
+                let _maps = telemetry::span("hellwyrm_map");
+                let hud = observed == Scene::Idle && class_frame.is_some_and(|c| c.hud_center().is_some());
+                need_redraw |= overlay.hellwyrm.observe(&frame, observed, hud, now);
+            }
             if let Some(class) = class_frame {
                 let _probe = telemetry::span("class_probe");
                 class_tracker.update(
@@ -1152,6 +1181,16 @@ fn run_overlay(
                 continue;
             }
             presentation.record(submitted, Instant::now());
+            if submitted && overlay.hellwyrm.marks.visible() {
+                let marks = &overlay.hellwyrm.marks;
+                telemetry::count(if marks.arrow.is_some() {
+                    "hellwyrm_mini_arrow_presented"
+                } else if marks.mini {
+                    "hellwyrm_mini_points_presented"
+                } else {
+                    "hellwyrm_world_points_presented"
+                });
+            }
             if !submitted {
                 overlay.set_window_active(false);
                 if let Some(trace) = &mut warplan_trace { trace.hide(); }
@@ -1255,12 +1294,18 @@ fn run_overlay(
         }
         if sampled {
             capture_pace.sampled(now, status, mode.capture_scene());
+            if mode == WorkMode::Idle && usable && overlay.visible {
+                if let Some(interval) = overlay.hellwyrm.capture_interval(pressed) {
+                    capture_pace.expedite(now, interval);
+                }
+            }
             if new_frame && scene_tracker.needs_confirmation() {
                 capture_pace.expedite_confirmation(now);
             }
         }
         let wait = match status {
             CaptureStatus::Error => 8,
+            _ if mode == WorkMode::Idle && overlay.hellwyrm.active() => 4,
             _ if mode == WorkMode::Idle => 16,
             CaptureStatus::Unchanged => 3,
             CaptureStatus::NewFrame if current.locked || paragon_view.is_some() => 1,

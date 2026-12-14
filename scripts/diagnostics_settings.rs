@@ -6,13 +6,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const DETAILS_KEY: &str = "always_show_affix_details";
+pub const MINI_KEY: &str = "hellwyrm_minimap";
+pub const WORLD_KEY: &str = "hellwyrm_world";
 pub const ENABLED_KEY: &str = "perf_telemetry";
 pub const MAX_MB_KEY: &str = "diagnostics_max_mb";
 pub const DEFAULT_MAX_MB: usize = 2;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HellwyrmSettings {
+    pub minimap: bool,
+    pub world: bool,
+}
+
+impl Default for HellwyrmSettings {
+    fn default() -> Self {
+        Self { minimap: true, world: true }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub always_show_details: bool,
+    pub hellwyrm: HellwyrmSettings,
     pub preference: Option<bool>,
     pub max_mb: usize,
 }
@@ -21,6 +36,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             always_show_details: false,
+            hellwyrm: HellwyrmSettings::default(),
             preference: None,
             max_mb: DEFAULT_MAX_MB,
         }
@@ -31,6 +47,10 @@ impl Settings {
     pub fn from_document(document: &Value) -> Self {
         Self {
             always_show_details: document[DETAILS_KEY].as_bool().unwrap_or(false),
+            hellwyrm: HellwyrmSettings {
+                minimap: document[MINI_KEY].as_bool().unwrap_or(true),
+                world: document[WORLD_KEY].as_bool().unwrap_or(true),
+            },
             preference: document[ENABLED_KEY].as_bool(),
             max_mb: valid_max_mb(&document[MAX_MB_KEY]).unwrap_or(DEFAULT_MAX_MB),
         }

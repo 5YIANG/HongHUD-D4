@@ -66,6 +66,10 @@ mod skill_captions;
 mod feedback_replay;
 
 #[cfg(test)]
+#[path = "hellwyrm_replay.rs"]
+mod hellwyrm_replay;
+
+#[cfg(test)]
 #[path = "warplan_replay.rs"]
 mod warplan_replay;
 
@@ -199,6 +203,7 @@ pub struct Direct2DOverlay {
     pub visible: bool,
     pub variant_idx: usize,
     pub num_variants: usize,
+    pub(crate) hellwyrm: crate::hellwyrm::Layer,
     pub affix_style: AffixStyle,
     pub affix_details: bool,
     always_show_details: bool,
@@ -780,6 +785,7 @@ impl Direct2DOverlay {
                 variant_idx: 0,
                 num_variants,
                 rim_records: Vec::new(),
+                hellwyrm: Default::default(),
                 affix_style: AffixStyle::default(),
                 affix_details: false,
                 always_show_details: false,
@@ -1332,7 +1338,16 @@ impl Direct2DOverlay {
             }
 
 
-            let status = if let Some(class) = game_class.filter(|class| class.id() != build.class_name) {
+            let worms = &self.hellwyrm.marks;
+            let status = if self.visible && worms.visible() {
+                self.draw_hellwyrms(worms);
+                let map = if worms.mini { "小地图" } else { "大地图" };
+                if worms.arrow.is_some() {
+                    format!("地狱狂潮 · {}  |  箭头指向最近的蠕虫候选点  ·  F9 隐藏", worms.zone)
+                } else {
+                    format!("地狱狂潮 · {}  |  {map}蠕虫候选点 {}  ·  F9 隐藏", worms.zone, worms.points.len())
+                }
+            } else if let Some(class) = game_class.filter(|class| class.id() != build.class_name) {
                 format!("游戏角色是{}，当前配装适用于{}", class_label(class.id()), build.class_label())
             } else if let Some(view) = feedback.shards {
                 format!("{}  |  {} · {}", view.summary(build, self.variant_idx), build.bd, variant.name)
@@ -1466,7 +1481,7 @@ impl Direct2DOverlay {
                     .FillRoundedRectangle(&pill_rect, &self.brushes.hud_bg);
                 self.d2d_rt
                     .DrawRoundedRectangle(&pill_rect, &self.brushes.hud_border, 1.2, None);
-                let fg = if (m.locked || paragon.is_some_and(|p| p.visible_marks(self.width, self.height).next().is_some() || !p.controls.is_empty())
+                let fg = if (worms.visible() || m.locked || paragon.is_some_and(|p| p.visible_marks(self.width, self.height).next().is_some() || !p.controls.is_empty())
                     || affixes.into_iter().flatten().any(|view| !view.rows.is_empty()
                         || !view.sockets.marks.is_empty() || view.power_matches())) && self.visible
                 {
@@ -1695,6 +1710,29 @@ impl Direct2DOverlay {
             y += block.height;
         }
         Ok(rect)
+    }
+
+    unsafe fn draw_hellwyrms(&self, marks: &crate::hellwyrm::Marks) {
+        if let Some(vertices) = marks.arrow {
+            let [a, b, c] = vertices.map(|(x,y)| D2D_POINT_2F { x:x as f32, y:y as f32 });
+            let stroke = (marks.radius as f32 * 0.55).max(2.0);
+            for (brush, width) in [(&self.brushes.badge_bg, stroke+3.), (&self.brushes.gold_ring, stroke)] {
+                self.d2d_rt.DrawLine(a, b, brush, width, None);
+                self.d2d_rt.DrawLine(c, b, brush, width, None);
+            }
+        }
+        for &(x, y) in &marks.points {
+            let center = D2D_POINT_2F { x: x as f32, y: y as f32 };
+            let radius = marks.radius as f32;
+            let ring = D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius };
+            let stroke = (radius * 0.31).max(1.5);
+            self.d2d_rt.DrawEllipse(&ring, &self.brushes.badge_bg, stroke + 2.5, None);
+            self.d2d_rt.DrawEllipse(&ring, &self.brushes.gold_ring, stroke, None);
+            let dot = D2D1_ELLIPSE { point: center, radiusX: stroke, radiusY: stroke };
+            self.d2d_rt.FillEllipse(&dot, &self.brushes.badge_bg);
+            let dot = D2D1_ELLIPSE { point: center, radiusX: stroke * 0.65, radiusY: stroke * 0.65 };
+            self.d2d_rt.FillEllipse(&dot, &self.brushes.text_gold);
+        }
     }
 
     unsafe fn draw_warplan_mark(&self, mark: &crate::warplan::WarplanMark) {

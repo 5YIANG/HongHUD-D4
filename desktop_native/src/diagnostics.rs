@@ -12,6 +12,7 @@ pub struct Diagnostics {
     settings_path: PathBuf,
     log_path: PathBuf,
     has_override: bool,
+    hellwyrm_available: bool,
     settings: Settings,
     log: RollingLog,
     last_error: BTreeMap<&'static str, Instant>,
@@ -31,6 +32,8 @@ impl Diagnostics {
             log: RollingLog::new(log_path.clone()),
             log_path,
             has_override: override_path.is_some(),
+            hellwyrm_available: home.join("hellwyrm/zones.json").is_file()
+                && home.join("hellwyrm/terrain.bin").is_file(),
             settings,
             last_error: BTreeMap::new(),
         }
@@ -63,6 +66,8 @@ impl Diagnostics {
 
     pub fn panel_state(&self, error: Option<String>) -> Value {
         json!({"alwaysShowDetails":self.settings.always_show_details, "enabled":self.enabled(), "maxMb":self.settings.max_mb,
+            "hellwyrmAvailable":self.hellwyrm_available,
+            "hellwyrmMinimap":self.settings.hellwyrm.minimap, "hellwyrmWorld":self.settings.hellwyrm.world,
             "path":self.log_path.to_string_lossy(), "error":error})
     }
 
@@ -121,6 +126,14 @@ impl Diagnostics {
             Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
             Err(error) => return Err(error),
         };
+        for key in [diagnostics_settings::MINI_KEY, diagnostics_settings::WORLD_KEY] {
+            if let Some(value) = command.get(key) {
+                let checked = value.as_bool().ok_or_else(||
+                    io::Error::new(io::ErrorKind::InvalidInput, "无效的蠕虫地图开关")
+                )?;
+                document[key] = json!(checked);
+            }
+        }
         if let Some(details) = command.get(DETAILS_KEY) {
             document[DETAILS_KEY] = json!(details.as_bool().ok_or_else(||
                 io::Error::new(io::ErrorKind::InvalidInput, "无效的装备对照开关")
@@ -181,7 +194,15 @@ mod tests {
         assert_eq!(state.panel_state(None)["alwaysShowDetails"], false);
         assert_eq!(state.update(&json!({(DETAILS_KEY): true})), None);
         assert!(state.update(&json!({(DETAILS_KEY): "false"})).is_some());
+        assert_eq!(state.panel_state(None)["hellwyrmMinimap"], true);
+        assert_eq!(state.panel_state(None)["hellwyrmWorld"], true);
+        assert_eq!(state.update(&json!({"hellwyrm_world":false})), None);
+        assert_eq!(state.update(&json!({"hellwyrm_minimap":false})), None);
+        assert_eq!(state.update(&json!({"hellwyrm_world":true})), None);
+        assert!(state.update(&json!({"hellwyrm_minimap":true,"hellwyrm_world":1})).is_some());
         let reopened = Diagnostics::new(&home, &home, Some(&override_path));
+        assert_eq!(reopened.panel_state(None)["hellwyrmMinimap"], false);
+        assert_eq!(reopened.panel_state(None)["hellwyrmWorld"], true);
         assert_eq!(reopened.panel_state(None)["alwaysShowDetails"], true);
         assert_eq!(reopened.panel_state(None)["enabled"], false);
         assert_eq!(reopened.panel_state(None)["maxMb"], 5);
