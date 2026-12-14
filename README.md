@@ -20,7 +20,7 @@ v0.0.5 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内�
 
 测试包附带 Rust 桌面程序、原生悬浮层、中文 OCR 模型和 ONNX Runtime，默认使用 Windows 系统自带的 WebView2 运行时。解压后请保留 `bin` 和 `data` 子目录（离线完整包还需保留 `WebView2` 子目录）。如系统未安装 WebView2，可安装微软官方 WebView2 Runtime 或使用 `-offline` 离线完整包。装备 OCR 在本机执行。
 
-更新源、下载限额和发布说明见[在线更新指南](docs/server-updates.md)。
+更新验证、下载和发布说明见[在线更新指南](docs/server-updates.md)。
 
 ## 构建与复测
 
