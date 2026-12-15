@@ -2,9 +2,11 @@
 
 ## 本地数据
 
-仓库和默认安装包不包含地图素材或点位。没有数据时，地图选项不可用，助手照常提供其他功能。程序不会下载地图。
+正式 ZIP、离线 ZIP 和商店包均内置地图。首次安装后小地图和大地图标记默认开启，无需下载或转换数据。升级保留已有开关偏好。若设置提示数据不可用，请重新完整解压或修复安装后重启助手。地图不可用时其他功能仍可使用。
 
-仅使用你有权使用的数据。关闭助手，将兼容的 `zones.json` 和 `terrain.bin` 放在 `%LOCALAPPDATA%\HongHUD-D4\hellwyrm` 下并重新启动。设置中的小地图和大地图开关默认开启。数据格式不正确时，悬浮层跳过地图识别。打开诊断后可查看 `hellwyrm_unavailable`。
+## 自定义数据（可选）
+
+如需覆盖内置版本，关闭助手，将你有权使用的兼容文件 `zones.json` 和 `terrain.bin` 放在 `%LOCALAPPDATA%\HongHUD-D4\hellwyrm` 下并重新启动。移走该目录并重启可恢复内置数据。
 
 如果你已获得使用许可并持有相应的 S16 本地导出文件，可以用 Python 3.10+、Pillow、NumPy 运行下面的离线转换。输入目录包含 `map-display.c37296e3.json` 和脚本列出的七张 WebP。脚本核对输入的 SHA-256，输出目录必须尚不存在。
 
@@ -16,7 +18,11 @@ python scripts/prepare_hellwyrm.py "D:\map-cache" "$env:LOCALAPPDATA\HongHUD-D4\
 
 ## 集成到安装包
 
-具备分发权的预处理数据可用 `./scripts/Build-HongHUD.ps1 -HellwyrmAtlas D:\authorized-atlas` 打包。构建从指定目录复制 `zones.json` 和 `terrain.bin` 到 `data/hellwyrm`，再调用悬浮层的 `--prepare-hellwyrm-index` 生成两份本地索引。安装包不包含转换环境、底图或原始点位文件。省略参数时维持原有构建行为。
+两个发布工作流均配置 Python 3.14，安装 `scripts/requirements-hellwyrm.txt` 中的固定版本。默认构建通过 `scripts/release_hellwyrm.py` 在临时目录获取上述 S16 数据，校验 8 个源文件后转换，再校验两份输出的 SHA-256。下载失败或版本变化会中止构建。更新数据源时需重新核对来源、许可、区域和点位，并同步更新校验值。
+
+本地可先运行 `python -m pip install --only-binary=:all: -r scripts/requirements-hellwyrm.txt`，再执行 `./scripts/Build-HongHUD.ps1`。也可用 `-HellwyrmAtlas D:\authorized-atlas` 指定具备分发权的预处理目录，跳过地图下载和 Python 转换。
+
+构建将 `zones.json` 和 `terrain.bin` 放入 `data/hellwyrm`，再调用随包悬浮层生成两个尺度的索引。ZIP 和 MSIX 封包后逐一比对四个文件与构建目录中的哈希。安装包不含转换环境、底图或原始点位文件。
 
 桌面端和悬浮层共用格式校验，优先选择有效的用户数据，其次尝试安装包内的数据。两个目录的文件不会混用。两份数据都无效时禁用开关。替换数据后需重启。请在发布前对指定数据运行下列专项测试。
 

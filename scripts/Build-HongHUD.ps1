@@ -62,20 +62,25 @@ foreach($name in 'msvcp140','msvcp140_1','vcruntime140','vcruntime140_1') {
     Copy-Item $crt $bin
 }
 $assets=New-Item -ItemType Directory -Force "$stage/data/assets"
-if ($HellwyrmAtlas) {
-    # Only the preprocessed pair may be staged. Never copy source maps or caches.
-    $atlasDir = New-Item -ItemType Directory "$stage/data/hellwyrm"
+$atlasDir = Join-Path $stage 'data/hellwyrm'
+if (!$HellwyrmAtlas) {
+    & python -B "$PSScriptRoot/release_hellwyrm.py" $atlasDir
+    if ($LASTEXITCODE) { throw 'Map preparation failed. Check Python 3.14, scripts/requirements-hellwyrm.txt and source checksums, or specify -HellwyrmAtlas' }
+} else {
+    # A local override can supply only the preprocessed pair, never cached indexes.
+    [void](New-Item -ItemType Directory $atlasDir)
     foreach ($name in 'zones.json','terrain.bin') {
         $sourceFile = Get-Item -LiteralPath (Join-Path $HellwyrmAtlas $name)
         $limit = if ($name -eq 'zones.json') { 128KB } else { 1MB }
         if ($sourceFile.PSIsContainer -or !$sourceFile.Length -or $sourceFile.Length -gt $limit) {
             throw "Invalid atlas file: $name"
         }
-        Copy-Item -LiteralPath $sourceFile.FullName -Destination $atlasDir.FullName
+        Copy-Item -LiteralPath $sourceFile.FullName -Destination $atlasDir
     }
-    $prepare = Start-Process -FilePath "$bin/HongHUD-Overlay.exe" -WindowStyle Hidden -Wait -PassThru -ArgumentList @('--prepare-hellwyrm-index', ('"' + $atlasDir.FullName + '"'))
-    if ($prepare.ExitCode -ne 0) { throw 'Could not prepare map indexes' }
 }
+$prepare = Start-Process -FilePath "$bin/HongHUD-Overlay.exe" -WindowStyle Hidden -Wait -PassThru -ArgumentList @('--prepare-hellwyrm-index', ('"' + $atlasDir + '"'))
+if ($prepare.ExitCode -ne 0) { throw 'Could not prepare map indexes' }
+& "$PSScriptRoot/Test-HellwyrmPayload.ps1" -Stage $stage
 Copy-Item "$root/data/assets/ocr" $assets -Recurse
 Copy-Item "$root/data/assets/hub_*.webp" $assets
 $icons=Get-Content "$root/desktop_native/src/catalog.json" -Raw -Encoding UTF8 | ConvertFrom-Json

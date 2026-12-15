@@ -52,6 +52,11 @@ jobs:
         with:
           workspaces: overlay_native
 
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+      - name: Install map conversion dependencies
+        run: python -m pip install --only-binary=:all: -r scripts/requirements-hellwyrm.txt
       - name: Build lightweight Windows x64 package
         shell: pwsh
         env:
@@ -141,6 +146,7 @@ jobs:
             ${{ steps.highlights.outputs.notes }}
 
             ### 使用说明
+            - 已内置地狱狂潮蠕虫候选点地图数据，小地图和大地图标记默认开启，无需另行下载。
             - 完整解压 ZIP 后双击 `HongHUD-D4.exe`（默认使用 Windows 系统自带 WebView2 运行时）。
             - 仅通过 Windows 画面捕获与本机离线 OCR 工作，不读取游戏内存、不注入进程。
 

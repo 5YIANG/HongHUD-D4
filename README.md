@@ -6,7 +6,7 @@ v0.0.6 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内�
 
 在「装备 → 目标装备 → 目标词条」勾选核心词条，游戏内会以金色高亮。对比两件装备时，双方均高亮的同名词条会用同色色带连接。便携版可点「检查更新」，发现新版后点「更新并重启」。
 
-安装可选的[地狱狂潮蠕虫候选点数据](docs/hellwyrm.md)后，可在设置中选择小地图或大地图显示。该功能仅提示候选位置，不判断实际刷新。
+安装包已内置[地狱狂潮蠕虫候选点数据](docs/hellwyrm.md)，无需另行下载。小地图和大地图标记默认开启，可在设置中分别关闭。该功能仅提示候选位置，不判断实际刷新。
 
 ## 使用测试包
 
@@ -43,7 +43,7 @@ v0.0.6 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内�
 
 下载工作流产物 `store-msix-x64` 并解压，将其中的 `.msix` 上传到提交页面的 **Packages**，应用价格选择 **Free**。商店认证通过后由微软签包。包内包含 PolyForm Noncommercial 许可证和第三方声明。提交时可在认证说明中解释 `runFullTrust` 的用途：主程序启动随包附带的桌面悬浮层，捕获游戏画面，在本机进行 OCR 并显示高亮。
 
-本地构建需要 Windows x64、PowerShell 7.4 或更高版本，以及 Windows SDK 的 `MakeAppx.exe`。在开发者命令行中运行：
+本地打包时先按[地图构建说明](docs/hellwyrm.md#集成到安装包)准备 Python 依赖或指定现成数据目录。商店预览包需要 Windows x64、PowerShell 7.4 或更高版本，以及 Windows SDK 的 `MakeAppx.exe`。在开发者命令行中运行：
 
 ```powershell
 ./scripts/Build-HongHUD.ps1 -StageOnly
@@ -57,7 +57,7 @@ $stage = Get-Content dist/last-build.txt
 
 GitHub Release 提供未签名的 Windows ZIP 和 SHA-256 校验文件。需要商店签名版本时，可从 [Microsoft Store](https://apps.microsoft.com/detail/9NJB0SHCMS8P) 安装。
 
-在 Windows x64 开发环境配置 Rust 工具链、对应链接器及 Windows 资源编译器（GNU 使用 windres，MSVC 使用 rc.exe）、PowerShell 7（或 Windows PowerShell 5.1）和 Microsoft VC 运行库后，从仓库根目录运行 `./scripts/Build-HongHUD.ps1`。脚本按 Cargo 锁文件构建程序，校验上游运行时归档，默认生成轻量包 `dist/HongHUD-D4-v0.0.6-test-windows-x64.zip`（使用系统 WebView2）和 SHA-256 文件；如需内嵌固定版本 WebView2，运行 `./scripts/Build-HongHUD.ps1 -Offline` 生成 `dist/HongHUD-D4-v0.0.6-test-windows-x64-offline.zip`（可通过 `-Version` 指定版本号）。
+先按[地图构建说明](docs/hellwyrm.md#集成到安装包)准备构建依赖。在 Windows x64 开发环境配置 Rust 工具链、对应链接器及 Windows 资源编译器（GNU 使用 windres，MSVC 使用 rc.exe）、PowerShell 7（或 Windows PowerShell 5.1）和 Microsoft VC 运行库后，从仓库根目录运行 `./scripts/Build-HongHUD.ps1`。脚本按 Cargo 锁文件构建程序，校验上游运行时归档，默认生成轻量包 `dist/HongHUD-D4-v0.0.6-test-windows-x64.zip`（使用系统 WebView2）和 SHA-256 文件；如需内嵌固定版本 WebView2，运行 `./scripts/Build-HongHUD.ps1 -Offline` 生成 `dist/HongHUD-D4-v0.0.6-test-windows-x64-offline.zip`（可通过 `-Version` 指定版本号）。
 
 装备模型与字典来自 PaddlePaddle PP-OCRv6 tiny，许可证随模型提供。游戏界面图标和配装数据来自暗黑核公开资源。
 
