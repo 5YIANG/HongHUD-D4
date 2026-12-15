@@ -324,7 +324,7 @@ impl<'a> Scan<'a> {
         ]
     }
 
-    fn red(r: i32, g: i32, b: i32) -> bool {
+    pub(super) fn red(r: i32, g: i32, b: i32) -> bool {
         r - g >= 38 && g < 85 && r - b >= 44
     }
 

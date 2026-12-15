@@ -772,6 +772,71 @@ fn stationary_terrain_with_changing_edge_pixels() {
     }
 }
 
+fn check_world_pan(scale: f32, low_contrast: bool) {
+    let (width, height) = (1280, 720);
+    let vp = Viewport::new(Map::World, width, height);
+    let (_, base) = replay(Map::World, 0, 4, scale, width, height);
+    let mut l = layer();
+    l.view = Some(vp);
+    let now = Instant::now();
+    for dx in [0., 12.] {
+        let pose = Pose {
+            tx: base.tx + dx,
+            ..base
+        };
+        let mut pixels = render(vp, pose, width, height);
+        if low_contrast {
+            // Both classes still match the terrain detector, but green differs by only 33.
+            for p in pixels.chunks_exact_mut(4) {
+                match p[1] {
+                    138 => p.copy_from_slice(&[78, 98, 115, 255]),
+                    38 => p.copy_from_slice(&[35, 65, 125, 255]),
+                    _ => {}
+                }
+            }
+        }
+        let frame = Frame {
+            width,
+            height,
+            pixels: &pixels,
+        };
+        if dx == 0. {
+            assert!(l.measured(base, vp, &frame, now));
+            assert!(!l.marks.points.is_empty());
+            continue;
+        }
+        assert!(l.drag());
+        let redraw = l.observe(
+            &frame,
+            Scene::Unknown,
+            false,
+            now + Duration::from_millis(16),
+        );
+        let tracked = l.lock.unwrap().1;
+        assert!((tracked.tx - pose.tx).abs() < 1.);
+        assert!(redraw, "tracked the pan but kept the old rings");
+        assert_eq!(l.marks, project(tracked, vp, height));
+        assert_ne!(l.marks, project(base, vp, height));
+        assert!(!l.observe(
+            &frame,
+            Scene::Unknown,
+            false,
+            now + Duration::from_millis(500)
+        ));
+        assert_eq!(l.marks, project(tracked, vp, height));
+    }
+}
+
+#[test]
+fn world_pan_small_region_updates_rings() {
+    check_world_pan(0.2, false);
+}
+
+#[test]
+fn world_pan_low_contrast_updates_rings() {
+    check_world_pan(0.84, true);
+}
+
 #[test]
 fn stationary_world_holds_large_fit_errors_until_terrain_moves() {
     let (w, h) = (2560, 1440);

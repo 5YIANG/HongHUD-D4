@@ -120,7 +120,7 @@ pub(crate) struct Layer {
     pub marks: Marks,
     lock: Option<(Map, Pose)>,
     displayed: Option<(Viewport, Pose)>,
-    world_reference: Vec<u8>,
+    world_reference: Vec<(u8, bool)>,
     mini_reference: Option<[u64; 8]>,
     verified: Option<Instant>,
     quiet: u8,
@@ -386,25 +386,40 @@ impl Layer {
         false
     }
 
-    fn world_samples<'a>(frame: &'a Frame<'_>, vp: Viewport) -> impl Iterator<Item = u8> + 'a {
+    fn world_samples<'a>(
+        frame: &'a Frame<'_>,
+        vp: Viewport,
+    ) -> impl Iterator<Item = (u8, bool)> + 'a {
         (0..72).flat_map(move |j| {
             let y = vp.top + (2 * j + 1) * (vp.bottom - vp.top) / 144;
             (0..128).map(move |i| {
                 let x = vp.left + (2 * i + 1) * (vp.right - vp.left) / 256;
-                frame.pixels[(y as usize * frame.width + x as usize) * 4 + 1]
+                let i = (y as usize * frame.width + x as usize) * 4;
+                let [b, g, r] = [frame.pixels[i], frame.pixels[i + 1], frame.pixels[i + 2]];
+                (g, terrain::Scan::red(r.into(), g.into(), b.into()))
             })
         })
     }
 
     fn same_world(&self, frame: &Frame<'_>, vp: Viewport) -> bool {
+        if self.world_reference.is_empty() {
+            return false;
+        }
         let limit = self.world_reference.len() / 50;
-        !self.world_reference.is_empty()
-            && Self::world_samples(frame, vp)
-                .zip(&self.world_reference)
-                .filter(|(a, b)| a.abs_diff(**b) > 40)
-                .take(limit + 1)
-                .count()
-                <= limit
+        let (mut brightness_changes, mut terrain_changes, mut terrain_samples) = (0, 0, 0);
+        for ((g, red), &(prev_g, prev_red)) in
+            Self::world_samples(frame, vp).zip(&self.world_reference)
+        {
+            brightness_changes += usize::from(g.abs_diff(prev_g) > 40);
+            if brightness_changes > limit {
+                return false;
+            }
+            terrain_samples += usize::from(red || prev_red);
+            terrain_changes += usize::from(red != prev_red);
+        }
+        // A zoomed-out region may occupy less than 2% of the viewport. Compare
+        // its red mask against its own footprint, allowing a few noisy samples.
+        terrain_changes <= (terrain_samples / 10).max(8)
     }
 
     fn measured(&mut self, pose: Pose, vp: Viewport, frame: &Frame<'_>, now: Instant) -> bool {
