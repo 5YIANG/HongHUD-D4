@@ -14,6 +14,8 @@ mod diagnostics;
 mod diagnostics_log;
 #[path = "../../scripts/diagnostics_settings.rs"]
 mod diagnostics_settings;
+#[path = "../../scripts/hellwyrm_data.rs"]
+mod hellwyrm_data;
 mod overlay_states;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use build_cache::Request;

@@ -1,21 +1,14 @@
 //! North-up map registration. A 64-bit neighbourhood proposes a pose, then
 //! correlation over the visible terrain rejects repeated patterns and UI icons.
 use super::{Frame, Map, Viewport};
-use serde::Deserialize;
+#[cfg(test)]
+use crate::hellwyrm_data::read_zones;
+use crate::hellwyrm_data::Zone;
 use std::sync::OnceLock;
 
+mod cache;
 mod motion;
-
-#[derive(Deserialize)]
-pub(super) struct Zone {
-    pub name: String,
-    pub points: Vec<[i32; 2]>,
-    waypoints: Vec<[i32; 2]>,
-    pub origin: [i32; 2],
-    pub size: [i32; 2],
-    #[serde(skip)]
-    bits: Vec<u8>,
-}
+pub(crate) use cache::precompute;
 
 impl Zone {
     pub fn dark(&self, x: i32, y: i32) -> bool {
@@ -59,13 +52,15 @@ struct Anchor {
 }
 pub(super) struct Atlas {
     pub zones: Vec<Zone>,
+    cache: Option<std::path::PathBuf>,
     terrain: OnceLock<Index>,
     close: OnceLock<Index>,
 }
 
 struct Index {
     anchors: Vec<Anchor>,
-    buckets: Vec<Vec<u32>>,
+    offsets: Vec<u32>,
+    ids: Vec<u32>,
 }
 
 // Interleaved 4x4 subgrids preserve both axes of the descriptor.
@@ -90,60 +85,10 @@ fn keys(bits: u64) -> impl Iterator<Item = usize> {
 // The user-supplied atlas stays outside the source tree and the executable.
 static ATLAS: OnceLock<Atlas> = OnceLock::new();
 
-pub(super) fn read_zones(dir: &std::path::Path) -> std::io::Result<Vec<Zone>> {
-    use std::io::{Error, ErrorKind, Read};
-    let invalid = || Error::new(ErrorKind::InvalidData, "地图数据格式或长度不正确");
-    let read = |name: &str, limit: u64| -> std::io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(dir.join(name))?
-            .take(limit + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            return Err(invalid());
-        }
-        Ok(bytes)
-    };
-    let mut zones: Vec<Zone> =
-        serde_json::from_slice(&read("zones.json", 128 * 1024)?).map_err(|_| invalid())?;
-    if !(1..=16).contains(&zones.len()) {
-        return Err(invalid());
-    }
-    let masks = read("terrain.bin", 1024 * 1024)?;
-    let mut remaining = masks.as_slice();
-    for z in &mut zones {
-        let [w, h] = z.size;
-        let [x, y] = z.origin;
-        if !(64..=4096).contains(&w)
-            || !(64..=4096).contains(&h)
-            || !(0..=8192).contains(&x)
-            || !(0..=8192).contains(&y)
-            || z.name.trim().is_empty()
-            || z.name.len() > 128
-            || z.name.contains(char::is_control)
-            || !(1..=256).contains(&z.points.len())
-            || z.waypoints.len() > 32
-            || z.points
-                .iter()
-                .chain(&z.waypoints)
-                .any(|&[u, v]| !(x..x + w).contains(&u) || !(y..y + h).contains(&v))
-        {
-            return Err(invalid());
-        }
-        let (bits, rest) = remaining
-            .split_at_checked(((w * h) as usize).div_ceil(8))
-            .ok_or_else(invalid)?;
-        z.bits = bits.to_vec();
-        remaining = rest;
-    }
-    if !remaining.is_empty() {
-        return Err(invalid());
-    }
-    Ok(zones)
-}
-
 fn build_atlas(zones: Vec<Zone>) -> Atlas {
     Atlas {
         zones,
+        cache: None,
         terrain: OnceLock::new(),
         close: OnceLock::new(),
     }
@@ -159,14 +104,11 @@ pub(super) fn atlas() -> &'static Atlas {
 }
 
 // Bind validated data before scheduling any cancellable index work.
-pub(super) fn install(zones: Vec<Zone>) {
-    ATLAS.get_or_init(|| build_atlas(zones));
-}
-
-pub(super) fn warm() {
-    let atlas = atlas();
-    atlas.terrain.get_or_init(|| Index::build(&atlas.zones, 3));
-    atlas.close.get_or_init(|| Index::build(&atlas.zones, 2));
+pub(super) fn install(zones: Vec<Zone>, dir: std::path::PathBuf) {
+    ATLAS.get_or_init(|| Atlas {
+        cache: Some(dir),
+        ..build_atlas(zones)
+    });
 }
 
 #[cfg(test)]
@@ -175,7 +117,8 @@ mod fixtures;
 impl Index {
     fn build(zones: &[Zone], spacing: i32) -> Self {
         let mut anchors = Vec::new();
-        let mut buckets = vec![Vec::new(); 4 * 65536];
+        const LIMIT: u8 = 100;
+        let mut counts = vec![0u8; 4 * 65536];
         let half = 7 * spacing;
         for (zone, z) in zones.iter().enumerate() {
             let [w, h] = z.size;
@@ -202,7 +145,7 @@ impl Index {
                         continue;
                     }
                     for k in keys(bits) {
-                        buckets[k].push(anchors.len() as u32);
+                        counts[k] = (counts[k] + 1).min(LIMIT);
                     }
                     anchors.push(Anchor {
                         bits,
@@ -213,7 +156,31 @@ impl Index {
                 }
             }
         }
-        Self { anchors, buckets }
+        // Preserve the first 100 matches per key in scan order, as in search.
+        let mut offsets = Vec::with_capacity(counts.len() + 1);
+        offsets.push(0u32);
+        for &n in &counts {
+            offsets.push(offsets.last().unwrap() + u32::from(n));
+        }
+        let mut ids = vec![0u32; *offsets.last().unwrap() as usize];
+        counts.fill(0);
+        for (id, a) in anchors.iter().enumerate() {
+            for k in keys(a.bits) {
+                if counts[k] < LIMIT {
+                    ids[offsets[k] as usize + counts[k] as usize] = id as u32;
+                    counts[k] += 1;
+                }
+            }
+        }
+        Self {
+            anchors,
+            offsets,
+            ids,
+        }
+    }
+
+    fn bucket(&self, k: usize) -> &[u32] {
+        &self.ids[self.offsets[k] as usize..self.offsets[k + 1] as usize]
     }
 }
 
@@ -314,10 +281,16 @@ impl<'a> Scan<'a> {
 
     // Keep only the relevant rectangle for one outstanding search. Retain
     // screen coordinates so the returned transform needs no conversion.
-    pub(super) fn submit(&self, worker: &mut crate::background::Background<Option<Pose>>) {
+    pub(super) fn submit(
+        &self,
+        worker: &mut crate::background::Background<Option<Pose>>,
+        scratch: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    ) {
         let vp = self.vp;
         let width = (vp.right - vp.left) as usize;
-        let mut pixels = Vec::with_capacity(width * (vp.bottom - vp.top) as usize * 4);
+        let mut pixels = std::mem::take(&mut *scratch.lock().unwrap());
+        pixels.clear();
+        pixels.reserve(width * (vp.bottom - vp.top) as usize * 4);
         for y in vp.top..vp.bottom {
             let start = (y as usize * self.width + vp.left as usize) * 4;
             pixels.extend_from_slice(&self.pixels[start..start + width * 4]);
@@ -336,7 +309,9 @@ impl<'a> Scan<'a> {
                 frame_height,
                 first: vp.top as usize * width + vp.left as usize,
             };
-            scan.locate(|| ticket.cancelled())
+            let result = scan.locate(|| ticket.cancelled());
+            *scratch.lock().unwrap() = pixels;
+            result
         });
     }
 
@@ -402,22 +377,33 @@ impl<'a> Scan<'a> {
         let mut support = [0u32; 4];
         let inv = pose.scale.recip();
         let step = ((r - l).max(b - t) / grid).max(1) as usize;
-        for sy in (t..b).step_by(step) {
-            let ry = ((sy as f32 - pose.ty) * inv).round() as i32;
-            for sx in (l..r).step_by(step) {
-                let rx = ((sx as f32 - pose.tx) * inv).round() as i32;
-                if obscured.is_some_and(|[x, y]| (rx - x).pow(2) + (ry - y).pow(2) <= 21 * 21) {
-                    continue;
-                }
-                if vp.map == Map::Mini && grid >= 100 && !self.road_sample(sx, sy) {
-                    continue;
-                }
-                let expected = z.dark(rx, ry);
-                let observed = self.dark(sx, sy);
-                counts[2 * expected as usize + observed as usize] += 1;
-                if grid >= 100 && observed && expected {
-                    let quadrant = (sx >= (l + r) / 2) as usize + 2 * (sy >= (t + b) / 2) as usize;
-                    support[quadrant] += 1;
+        // The inverse x projection is identical on every sampled row.
+        // Current grids sample < 2 * 102 columns. Chunk larger future grids.
+        let mut columns = [(0i32, 0i32); 208];
+        let mut xs = (l..r).step_by(step);
+        while xs.len() > 0 {
+            let n = xs.len().min(columns.len());
+            let chunk = &mut columns[..n];
+            for (col, sx) in chunk.iter_mut().zip(&mut xs) {
+                *col = (sx, ((sx as f32 - pose.tx) * inv).round() as i32);
+            }
+            for sy in (t..b).step_by(step) {
+                let ry = ((sy as f32 - pose.ty) * inv).round() as i32;
+                for &(sx, rx) in chunk.iter() {
+                    if obscured.is_some_and(|[x, y]| (rx - x).pow(2) + (ry - y).pow(2) <= 21 * 21) {
+                        continue;
+                    }
+                    if vp.map == Map::Mini && grid >= 100 && !self.road_sample(sx, sy) {
+                        continue;
+                    }
+                    let expected = z.dark(rx, ry);
+                    let observed = self.dark(sx, sy);
+                    counts[2 * expected as usize + observed as usize] += 1;
+                    if grid >= 100 && observed && expected {
+                        let quadrant =
+                            (sx >= (l + r) / 2) as usize + 2 * (sy >= (t + b) / 2) as usize;
+                        support[quadrant] += 1;
+                    }
                 }
             }
         }
@@ -604,7 +590,7 @@ impl<'a> Scan<'a> {
 
     pub(super) fn locate(&self, cancelled: impl Fn() -> bool) -> Option<Pose> {
         let atlas = atlas();
-        let index = atlas.terrain.get_or_init(|| Index::build(&atlas.zones, 3));
+        let index = atlas.index(3);
         let h = (self.vp.bottom - self.vp.top) as f32;
         let mini = self.vp.map == Map::Mini;
         if self.tide {
@@ -637,7 +623,7 @@ impl<'a> Scan<'a> {
         }
         // Several small bends can resemble a larger road at a different
         // scale. Compare both fits before accepting a partial match.
-        let close = atlas.close.get_or_init(|| Index::build(&atlas.zones, 2));
+        let close = atlas.index(2);
         let nearby = self.search(close, 2., h / 58., h / 28., &cancelled);
         if cancelled() {
             return None;
@@ -706,7 +692,7 @@ impl<'a> Scan<'a> {
                     }
                     let mut nearest = (if mini { 12 } else { 8 }, None);
                     for key in keys(stamp) {
-                        for &id in index.buckets[key].iter().take(100) {
+                        for &id in index.bucket(key) {
                             let a = &index.anchors[id as usize];
                             let err = (stamp ^ a.bits).count_ones();
                             if err < nearest.0 {

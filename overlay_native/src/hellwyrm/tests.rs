@@ -25,9 +25,8 @@ fn finish(layer: &mut Layer, frame: &Frame<'_>) -> bool {
 #[test]
 fn absent_atlas_skips_map_work() {
     let mut layer = Layer::default();
-    layer
-        .start(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("absent-hellwyrm-test-data"))
-        .unwrap();
+    let missing = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("absent-hellwyrm-test-data");
+    layer.start(&missing, &missing).unwrap();
     assert!(!layer.enabled());
     assert!(layer.worker.is_none());
     assert_eq!(layer.capture_interval(false), None);
@@ -675,5 +674,247 @@ fn replay_external_map_samples() {
                 "decoration mistaken for map in {name}"
             );
         }
+    }
+}
+
+#[test]
+fn stationary_marks_ignore_pose_noise_but_follow_motion() {
+    let (w, h) = (1920, 1080);
+    let now = Instant::now();
+    for map in [Map::Mini, Map::World] {
+        let vp = Viewport::new(map, w, h);
+        let (_, base) = replay(map, 0, 4, if map == Map::Mini { 2.3 } else { 0.9 }, w, h);
+        let mut l = Layer::default();
+        l.view = Some(vp);
+        assert!(l.publish(base, vp, h, now));
+        assert!(!l.marks.points.is_empty());
+        let center = (
+            (vp.left + vp.right) as f32 * 0.5,
+            (vp.top + vp.bottom) as f32 * 0.5,
+        );
+        let shifted = |dx: f32, zoom: f32| Pose {
+            scale: base.scale * zoom,
+            tx: center.0 + (base.tx - center.0) * zoom + dx,
+            ty: center.1 + (base.ty - center.1) * zoom,
+            ..base
+        };
+        let mut redraws = 0;
+        for n in 0..120 {
+            let sign = if n % 2 == 0 { -1. } else { 1. };
+            let noisy = shifted(sign * 1.5, 1. + sign * 0.00045);
+            redraws += usize::from(l.publish(noisy, vp, h, now));
+            assert_eq!(l.lock.unwrap().1.tx, noisy.tx);
+        }
+        eprintln!("{map:?} stationary redraws={redraws}/120");
+        assert_eq!(redraws, 0);
+        assert_eq!(l.marks, project(base, vp, h));
+        // Comparing against the last displayed position must allow slow pans.
+        for i in 1..=16 {
+            l.publish(shifted(i as f32 * 0.25, 1.), vp, h, now);
+        }
+        assert_ne!(l.marks, project(base, vp, h));
+        for p in [shifted(-32., 1.), shifted(-32., 1.15)] {
+            l.publish(p, vp, h, now);
+            assert_eq!(l.marks, project(p, vp, h));
+        }
+        l.clear();
+        let next = shifted(1., 1.);
+        assert!(l.publish(next, vp, h, now));
+        assert_eq!(l.marks, project(next, vp, h));
+    }
+}
+
+#[test]
+fn stationary_terrain_with_changing_edge_pixels() {
+    let (w, h) = (1280, 720);
+    for map in [Map::Mini, Map::World] {
+        let vp = Viewport::new(map, w, h);
+        let (pixels, pose) = replay(map, 0, 4, if map == Map::Mini { 2.2 } else { 0.99 }, w, h);
+        let mut l = layer();
+        l.view = Some(vp);
+        l.publish(pose, vp, h, Instant::now());
+        let expected = project(pose, vp, h);
+        assert!(expected.visible());
+        // Alternate which side of a contour survives thresholding. Flat
+        // terrain stays identical and the underlying map never moves.
+        for dir in [-1i32, 1, -1, 1] {
+            let mut noisy = pixels.clone();
+            for y in vp.top..vp.bottom {
+                for x in vp.left + 1..vp.right - 1 {
+                    let i = (y as usize * w + x as usize) * 4;
+                    let j = (i as i32 + 4 * dir) as usize;
+                    if pixels[i] != pixels[j] && (x + y) % 4 != 0 {
+                        noisy[i..i + 4].copy_from_slice(&pixels[j..j + 4]);
+                    }
+                }
+            }
+            let frame = Frame {
+                pixels: &noisy,
+                width: w,
+                height: h,
+            };
+            l.observe(&frame, Scene::Idle, map == Map::Mini, Instant::now());
+            assert_eq!(l.marks, expected, "{map:?}");
+        }
+        let moved = Pose {
+            tx: pose.tx + 14.,
+            ..pose
+        };
+        let pixels = render(vp, moved, w, h);
+        let frame = Frame {
+            pixels: &pixels,
+            width: w,
+            height: h,
+        };
+        assert!(l.observe(&frame, Scene::Idle, map == Map::Mini, Instant::now()));
+        assert!(l.marks.visible());
+        assert_ne!(l.marks, expected);
+    }
+}
+
+#[test]
+fn stationary_world_holds_large_fit_errors_until_terrain_moves() {
+    let (w, h) = (2560, 1440);
+    let vp = Viewport::new(Map::World, w, h);
+    let (mut pixels, pose) = replay(Map::World, 0, 4, 1.2, w, h);
+    let mut l = Layer::default();
+    let now = Instant::now();
+    let frame = Frame {
+        pixels: &pixels,
+        width: w,
+        height: h,
+    };
+    assert!(l.measured(pose, vp, &frame, now));
+    let expected = project(pose, vp, h);
+    for y in 400..440 {
+        pixels[(y * w + 400) * 4..(y * w + 440) * 4].fill(255);
+    }
+    let frame = Frame {
+        pixels: &pixels,
+        width: w,
+        height: h,
+    };
+    for dx in [-8., 9., -5., 6.] {
+        let fit = Pose {
+            tx: pose.tx + dx,
+            ..pose
+        };
+        assert!(!l.measured(fit, vp, &frame, now));
+        assert_eq!(l.marks, expected);
+    }
+    l.marks = Marks::default();
+    l.lock = None;
+    let reacquired = Pose {
+        tx: pose.tx + 7.,
+        ..pose
+    };
+    assert!(l.measured(reacquired, vp, &frame, now + Duration::from_millis(120)));
+    assert_eq!(l.marks, expected);
+    let moved = Pose {
+        tx: pose.tx + 60.,
+        ..pose
+    };
+    let pixels = render(vp, moved, w, h);
+    let frame = Frame {
+        pixels: &pixels,
+        width: w,
+        height: h,
+    };
+    assert!(l.measured(moved, vp, &frame, now));
+    assert_eq!(l.marks, project(moved, vp, h));
+    l.clear();
+    assert!(l.world_reference.is_empty());
+}
+
+#[test]
+fn quiet_frames_skip_tracking_and_activity_wakes_capture() {
+    let now = Instant::now();
+    for (map, interval) in [(Map::Mini, 64), (Map::World, 96)] {
+        let (w, h) = (1280, 720);
+        let vp = Viewport::new(map, w, h);
+        let (pixels, pose) = replay(map, 0, 4, if map == Map::Mini { 2.2 } else { 0.99 }, w, h);
+        let frame = Frame {
+            pixels: &pixels,
+            width: w,
+            height: h,
+        };
+        let mut l = layer();
+        l.view = Some(vp);
+        assert!(l.measured(pose, vp, &frame, now));
+        for i in 1..=6 {
+            assert!(!l.observe(
+                &frame,
+                Scene::Idle,
+                map == Map::Mini,
+                now + Duration::from_millis(i * 32)
+            ));
+        }
+        assert_eq!(l.verified, Some(now));
+        assert_eq!(
+            l.capture_interval(false),
+            Some(Duration::from_millis(interval))
+        );
+        assert!(!l.fast_poll());
+        let later = now + Duration::from_millis(450);
+        l.observe(&frame, Scene::Idle, map == Map::Mini, later);
+        assert_eq!(l.verified, Some(later));
+        assert_eq!(l.drag(), map == Map::World);
+        if map == Map::World {
+            assert!(l.fast_poll());
+            assert_eq!(l.capture_interval(false), Some(Duration::from_millis(16)));
+        }
+        l.clear();
+        assert!(l.verified.is_none());
+        assert!(!l.fast_poll());
+    }
+}
+
+#[test]
+fn disabled_start_does_not_load_data_or_spawn_worker() {
+    let mut l = Layer::default();
+    l.set_options(Options {
+        minimap: false,
+        world: false,
+    });
+    let missing = PathBuf::from("absent-hellwyrm-test-data");
+    l.start(&missing, &missing).unwrap();
+    assert!(l.pending.is_some() && l.worker.is_none());
+    l.set_options(Options::default());
+    assert!(l.pending.is_none() && l.worker.is_none());
+}
+
+#[test]
+fn search_returns_crop_capacity_for_reuse() {
+    let (w, h) = (1280, 720);
+    let (pixels, _) = replay(Map::Mini, 0, 4, 2.2, w, h);
+    let frame = Frame {
+        pixels: &pixels,
+        width: w,
+        height: h,
+    };
+    let mut l = layer();
+    l.observe(&frame, Scene::Idle, true, Instant::now());
+    finish(&mut l, &frame);
+    let buffer = l.scratch.lock().unwrap();
+    assert!(buffer.capacity() > 0 && buffer.capacity() < pixels.len());
+}
+
+#[test]
+fn world_tab_overrides_parchment_in_minimap_corner() {
+    let (w, h) = (1920usize, 1080usize);
+    let (mut pixels, _) = replay(Map::Mini, 0, 4, 2.2, w, h);
+    for (index, cx) in [w - 25, w / 2 - 166].into_iter().enumerate() {
+        for y in 15..48 {
+            for x in cx - 15..cx + 16 {
+                let k = (y * w + x) * 4;
+                pixels[k..k + 4].copy_from_slice(&[18, 20, 110, 255]);
+            }
+        }
+        let frame = Frame {
+            width: w,
+            height: h,
+            pixels: &pixels,
+        };
+        assert_eq!(Viewport::world_header(&frame), index == 1);
     }
 }

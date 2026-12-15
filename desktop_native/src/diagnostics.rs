@@ -32,8 +32,7 @@ impl Diagnostics {
             log: RollingLog::new(log_path.clone()),
             log_path,
             has_override: override_path.is_some(),
-            hellwyrm_available: home.join("hellwyrm/zones.json").is_file()
-                && home.join("hellwyrm/terrain.bin").is_file(),
+            hellwyrm_available: crate::hellwyrm_data::load(home, &root.join("data")).is_ok(),
             settings,
             last_error: BTreeMap::new(),
         }

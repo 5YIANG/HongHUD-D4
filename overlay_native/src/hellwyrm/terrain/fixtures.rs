@@ -73,3 +73,27 @@ fn invalid_or_incomplete_masks_are_rejected() {
     std::fs::remove_file(terrain).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn compact_index_preserves_search_order() {
+    let atlas = atlas();
+    for spacing in [3, 2] {
+        let start = std::time::Instant::now();
+        let index = Index::build(&atlas.zones, spacing);
+        let elapsed = start.elapsed();
+        let mut old = vec![Vec::<u32>::new(); 4 * 65536];
+        for (id, a) in index.anchors.iter().enumerate() {
+            for k in keys(a.bits) {
+                old[k].push(id as u32);
+            }
+        }
+        for (k, bucket) in old.iter().enumerate() {
+            assert_eq!(index.bucket(k), &bucket[..bucket.len().min(100)]);
+        }
+        let before = old.capacity() * std::mem::size_of::<Vec<u32>>()
+            + old.iter().map(|v| v.capacity() * 4).sum::<usize>();
+        let after = (index.offsets.capacity() + index.ids.capacity()) * 4;
+        eprintln!("spacing={spacing} build={elapsed:?} bucket_bytes={before}->{after}");
+        assert!(after < before);
+    }
+}

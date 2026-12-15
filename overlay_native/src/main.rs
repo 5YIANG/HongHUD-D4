@@ -27,6 +27,8 @@ mod skill_progress;
 mod diagnostics_log;
 #[path = "../../scripts/diagnostics_settings.rs"]
 mod diagnostics_settings;
+#[path = "../../scripts/hellwyrm_data.rs"]
+mod hellwyrm_data;
 mod telemetry;
 mod expertise;
 use expertise::soul_shards;
@@ -439,6 +441,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--prepare-hellwyrm-index") {
+        let dir = args.get(2).ok_or("missing atlas directory")?;
+        hellwyrm::precompute(Path::new(dir))?;
+        return Ok(());
+    }
     // A retired diagnostic command must never start a live overlay.
     if args.iter().any(|arg| arg == "--verify") {
         return Err("--verify 已退役，请在 overlay_native 运行 cargo test --release -- matcher::tests".into());
@@ -474,7 +481,7 @@ fn run_overlay(
         .and_then(Path::parent)
         .map(|path| path.join("hubs"))
         .unwrap_or_else(|| assets.clone());
-    let map_dir = desktop_dir.as_deref().and_then(Path::parent).map(|home| home.join("hellwyrm"));
+    let map_dir = desktop_dir.as_deref().and_then(Path::parent).map(Path::to_owned);
     let mut desktop = desktop_dir.map(DesktopSession::new);
     // The desktop writes its selection before spawning the overlay.
     let (build, mut selection_key, mut revision, initial_variant, visible, style) =
@@ -504,7 +511,8 @@ fn run_overlay(
         .and_then(|dir| RimDumper::new(&dir).ok());
     let mut overlay = Direct2DOverlay::new(sw as i32, sh as i32, variant_names)?;
     if let Some(dir) = map_dir.as_deref() {
-        if let Err(e) = overlay.hellwyrm.start(dir) {
+        overlay.hellwyrm.set_options(telemetry::desktop_settings().hellwyrm);
+        if let Err(e) = overlay.hellwyrm.start(dir, data_dir) {
             telemetry::event(Level::Warn, "hellwyrm_unavailable", e);
         }
     }
@@ -746,6 +754,11 @@ fn run_overlay(
         let now = Instant::now();
         if mode == WorkMode::Warplan && drag_settle.cursor != Some((x, y)) {
             capture_pace.expedite_confirmation(now);
+        }
+        if mode == WorkMode::Idle && (moved_during_drag || overlay.map_wheel) && overlay.hellwyrm.drag() {
+            if overlay.map_wheel { telemetry::count("hellwyrm_zoom_wake"); }
+            if button_changed || overlay.map_wheel { capture_pace.wake(); }
+            else { capture_pace.expedite_confirmation(now); }
         }
         drag_settle.update((x, y), pressed, now);
         if matches!(mode, WorkMode::Equipment | WorkMode::Talisman) {
@@ -1182,6 +1195,7 @@ fn run_overlay(
             }
             presentation.record(submitted, Instant::now());
             if submitted && overlay.hellwyrm.marks.visible() {
+                telemetry::count(if overlay.composited_board() { "hellwyrm_gpu" } else { "hellwyrm_dc" });
                 let marks = &overlay.hellwyrm.marks;
                 telemetry::count(if marks.arrow.is_some() {
                     "hellwyrm_mini_arrow_presented"
@@ -1305,7 +1319,7 @@ fn run_overlay(
         }
         let wait = match status {
             CaptureStatus::Error => 8,
-            _ if mode == WorkMode::Idle && overlay.hellwyrm.active() => 4,
+            _ if mode == WorkMode::Idle && overlay.hellwyrm.fast_poll() => 4,
             _ if mode == WorkMode::Idle => 16,
             CaptureStatus::Unchanged => 3,
             CaptureStatus::NewFrame if current.locked || paragon_view.is_some() => 1,

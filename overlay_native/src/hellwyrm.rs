@@ -5,6 +5,7 @@ use crate::{background::Background, paragon::Frame, scene::Scene};
 use std::time::{Duration, Instant};
 
 mod terrain;
+pub(crate) use terrain::precompute;
 use terrain::{atlas, Pose};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,26 @@ impl Viewport {
                 bottom: h(0.892),
             },
         }
+    }
+
+    // At wide zoom, the world map itself can look like a framed parchment
+    // in the upper right. Check the active map tab and close button together.
+    fn world_header(frame: &Frame<'_>) -> bool {
+        let h = frame.height;
+        let red = |cx: usize| {
+            let mut count = 0;
+            for j in 0..6 {
+                for i in 0..8 {
+                    let x = cx + h * (i * 3) / 1000 - h * 10 / 1000;
+                    let y = h * (18 + j * 4) / 1000;
+                    let k = (y * frame.width + x) * 4;
+                    let [b, g, r] = [frame.pixels[k], frame.pixels[k + 1], frame.pixels[k + 2]];
+                    count += usize::from(r > 65 && r.saturating_sub(g.max(b)) > 38);
+                }
+            }
+            count >= 8
+        };
+        red(frame.width - h * 23 / 1000) && red(frame.width / 2 - h * 154 / 1000)
     }
 
     // A compressed or scaled HUD can lose the life-globe/skill-bar probe.
@@ -98,6 +119,16 @@ pub(crate) struct Layer {
     options: Options,
     pub marks: Marks,
     lock: Option<(Map, Pose)>,
+    displayed: Option<(Viewport, Pose)>,
+    world_reference: Vec<u8>,
+    mini_reference: Option<[u64; 8]>,
+    verified: Option<Instant>,
+    quiet: u8,
+    burst: u8,
+    misses: u8,
+    pending: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    scratch: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    world_still: bool,
     worker: Option<Background<Option<Pose>>>,
     view: Option<Viewport>,
     // Reopening the same map gets a one-shot proposal, revalidated from pixels.
@@ -107,18 +138,17 @@ pub(crate) struct Layer {
 }
 
 impl Layer {
-    pub fn start(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
-        let zones = match terrain::read_zones(dir) {
+    pub fn start(&mut self, home: &std::path::Path, data: &std::path::Path) -> std::io::Result<()> {
+        if !self.options.minimap && !self.options.world {
+            self.pending = Some((home.to_owned(), data.to_owned()));
+            return Ok(());
+        }
+        let zones = match crate::hellwyrm_data::load(home, data) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             other => other?,
         };
-        let mut worker = Background::new("hellwyrm-search")?;
-        terrain::install(zones);
-        worker.submit(|_| {
-            terrain::warm();
-            None
-        });
-        // An empty warm-up result schedules the current map via the missing stamp.
+        let worker = Background::new("hellwyrm-search")?;
+        terrain::install(zones, data.join("hellwyrm"));
         self.worker = Some(worker);
         Ok(())
     }
@@ -133,6 +163,17 @@ impl Layer {
         }
         self.options = options;
         self.clear();
+        if options.minimap || options.world {
+            if let Some((home, data)) = self.pending.take() {
+                if let Err(e) = self.start(&home, &data) {
+                    crate::telemetry::event(
+                        crate::telemetry::Level::Warn,
+                        "hellwyrm_unavailable",
+                        e,
+                    );
+                }
+            }
+        }
         true
     }
 
@@ -143,11 +184,31 @@ impl Layer {
     pub fn capture_interval(&self, dragging: bool) -> Option<Duration> {
         let view = self.view?;
         let millis = match view.map {
-            Map::World if dragging => 16,
+            Map::World if dragging || self.burst > 0 => 16,
+            _ if self.misses >= 2 => 96,
+            Map::World if self.quiet >= 4 => 96,
+            Map::Mini if self.quiet >= 4 => 64,
             Map::World => 24,
             Map::Mini => 32,
         };
         Some(Duration::from_millis(millis))
+    }
+
+    pub fn world_active(&self) -> bool {
+        self.view.is_some_and(|v| v.map == Map::World)
+    }
+
+    pub fn drag(&mut self) -> bool {
+        if self.view.is_some_and(|v| v.map == Map::World) {
+            self.burst = 6;
+            self.quiet = 0;
+            return true;
+        }
+        false
+    }
+
+    pub fn fast_poll(&self) -> bool {
+        self.active() && (self.burst > 0 || (self.quiet < 4 && self.misses < 2))
     }
 
     pub fn clear(&mut self) -> bool {
@@ -164,6 +225,14 @@ impl Layer {
         self.retry_at = None;
         self.requested = None;
         self.lock = None;
+        self.displayed = None;
+        self.world_reference.clear();
+        self.mini_reference = None;
+        self.verified = None;
+        self.quiet = 0;
+        self.burst = 0;
+        self.misses = 0;
+        self.world_still = false;
         std::mem::take(&mut self.marks) != Marks::default()
     }
 
@@ -182,7 +251,7 @@ impl Layer {
         if !self.enabled() {
             return self.clear();
         }
-        let mini = hud || Viewport::framed_minimap(frame);
+        let mini = (hud || Viewport::framed_minimap(frame)) && !Viewport::world_header(frame);
         let map = if mini { Map::Mini } else { Map::World };
         if (mini && !self.options.minimap) || (!mini && !self.options.world) {
             return self.clear();
@@ -201,16 +270,48 @@ impl Layer {
             if let Some((last, hint, when)) = self.hints[map as usize].take() {
                 if vp == last && now.saturating_duration_since(when) < Duration::from_secs(30) {
                     if let Some(current) = scan.track(hint) {
-                        return self.publish(current, vp, frame.height, now) || changed;
+                        return self.measured(current, vp, frame, now) || changed;
                     }
                 }
             }
         }
+        self.burst = self.burst.saturating_sub(1);
         if let Some((_, previous)) = self.lock {
-            if let Some(pose) = scan.track(previous) {
-                return self.publish(pose, vp, frame.height, now) || changed;
+            let still = match map {
+                Map::World => self.same_world(frame, vp),
+                Map::Mini => self.mini_reference.is_some_and(|last| {
+                    last.iter()
+                        .zip(scan.stamp())
+                        .map(|(a, b)| (a ^ b).count_ones())
+                        .sum::<u32>()
+                        < 8
+                }),
+            };
+            if still {
+                self.quiet = self.quiet.saturating_add(1);
+                if self.burst == 0
+                    && self.verified.is_some_and(|t| {
+                        now.saturating_duration_since(t) < Duration::from_millis(400)
+                    })
+                {
+                    crate::telemetry::count("hellwyrm_still_reused");
+                    return changed;
+                }
+            } else {
+                self.quiet = 0;
+                if map == Map::World {
+                    self.burst = 6;
+                }
             }
+            crate::telemetry::count("hellwyrm_track");
+            if let Some(pose) = scan.track(previous) {
+                return self.measured(pose, vp, frame, now) || changed;
+            }
+            crate::telemetry::count("hellwyrm_lost");
             self.lock = None;
+            // Withdraw immediately. Keep only a reference for a short,
+            // independently verified reacquisition of this same world view.
+            self.world_still = false;
             changed |= self.marks.visible();
             self.marks = Marks::default();
         }
@@ -241,7 +342,7 @@ impl Layer {
         if let Some(worker) = self.worker.as_mut().filter(|w| w.ready()) {
             self.requested = Some(stamp);
             self.retry_at = None;
-            scan.submit(worker);
+            scan.submit(worker, self.scratch.clone());
         }
     }
 
@@ -270,7 +371,7 @@ impl Layer {
         };
         if let Some(Some(pose)) = answer {
             if let Some(current) = scan.track(pose) {
-                return self.publish(current, vp, frame.height, now);
+                return self.measured(current, vp, frame, now);
             }
         }
         let stamp = scan.stamp();
@@ -279,19 +380,96 @@ impl Layer {
             // Submit even if WGC has already stopped at a static map.
             self.search(&scan, stamp);
         } else {
-            self.retry_at = Some(now + Duration::from_millis(120));
+            self.misses = (self.misses + 1).min(4);
+            self.retry_at = Some(now + Duration::from_millis(120 << (self.misses - 1)));
         }
         false
     }
 
+    fn world_samples<'a>(frame: &'a Frame<'_>, vp: Viewport) -> impl Iterator<Item = u8> + 'a {
+        (0..72).flat_map(move |j| {
+            let y = vp.top + (2 * j + 1) * (vp.bottom - vp.top) / 144;
+            (0..128).map(move |i| {
+                let x = vp.left + (2 * i + 1) * (vp.right - vp.left) / 256;
+                frame.pixels[(y as usize * frame.width + x as usize) * 4 + 1]
+            })
+        })
+    }
+
+    fn same_world(&self, frame: &Frame<'_>, vp: Viewport) -> bool {
+        let limit = self.world_reference.len() / 50;
+        !self.world_reference.is_empty()
+            && Self::world_samples(frame, vp)
+                .zip(&self.world_reference)
+                .filter(|(a, b)| a.abs_diff(**b) > 40)
+                .take(limit + 1)
+                .count()
+                <= limit
+    }
+
+    fn measured(&mut self, pose: Pose, vp: Viewport, frame: &Frame<'_>, now: Instant) -> bool {
+        self.verified = Some(now);
+        self.misses = 0;
+        self.world_still = vp.map == Map::World && self.same_world(frame, vp);
+        let changed = self.publish(pose, vp, frame.height, now);
+        if vp.map == Map::World {
+            if changed || self.world_reference.is_empty() || !self.marks.visible() {
+                self.world_reference.clear();
+                self.world_reference.extend(Self::world_samples(frame, vp));
+            }
+        } else {
+            self.mini_reference = terrain::Scan::new(frame, vp).map(|s| s.stamp());
+        }
+        changed
+    }
+
     fn publish(&mut self, pose: Pose, vp: Viewport, height: usize, now: Instant) -> bool {
         self.retry_at = None;
+        if self.world_still && !self.marks.visible() {
+            if let Some((last, shown)) = self.displayed {
+                if last == vp
+                    && shown.zone == pose.zone
+                    && self.hints[vp.map as usize].is_some_and(|(_, _, t)| {
+                        now.saturating_duration_since(t) < Duration::from_millis(400)
+                    })
+                {
+                    self.marks = project(shown, vp, height);
+                    self.lock = Some((vp.map, pose));
+                    self.hints[vp.map as usize] = Some((vp, pose, now));
+                    return true;
+                }
+            }
+        }
         self.hints[vp.map as usize] = Some((vp, pose, now));
         self.lock = Some((vp.map, pose));
+        // Keep measuring against the latest frame, but anchor drawing to the
+        // last displayed transform. Subpixel motion accumulates during a pan.
+        if let Some((last, shown)) = self.displayed {
+            if last == vp && shown.zone == pose.zone && self.marks.visible() {
+                if self.world_still && vp.map == Map::World {
+                    return false;
+                }
+                let zoom = pose.scale / shown.scale;
+                // Measure displacement in screen space. Comparing tx alone
+                // mistakes zoom around a distant atlas origin for a large pan.
+                let drift = |lo: i32, hi: i32, old: f32, new: f32| {
+                    let delta = |x: i32| ((x as f32 - old) * zoom + new - x as f32).abs();
+                    delta(lo).max(delta(hi))
+                };
+                let tolerance = (height as f32 * 0.003).clamp(2., 5.);
+                if drift(vp.left, vp.right, shown.tx, pose.tx) <= tolerance
+                    && drift(vp.top, vp.bottom, shown.ty, pose.ty) <= tolerance
+                {
+                    return false;
+                }
+            }
+        }
+        self.displayed = Some((vp, pose));
         let next = project(pose, vp, height);
         if self.marks == next {
             return false;
         }
+        crate::telemetry::count("hellwyrm_marks_changed");
         self.marks = next;
         true
     }
