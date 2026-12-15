@@ -8,19 +8,11 @@
 
 如需覆盖内置版本，关闭助手，将你有权使用的兼容文件 `zones.json` 和 `terrain.bin` 放在 `%LOCALAPPDATA%\HongHUD-D4\hellwyrm` 下并重新启动。移走该目录并重启可恢复内置数据。
 
-如果你已获得使用许可并持有相应的 S16 本地导出文件，可以用 Python 3.10+、Pillow、NumPy 运行下面的离线转换。输入目录包含 `map-display.c37296e3.json` 和脚本列出的七张 WebP。脚本核对输入的 SHA-256，输出目录必须尚不存在。
-
-```powershell
-python scripts/prepare_hellwyrm.py "D:\map-cache" "$env:LOCALAPPDATA\HongHUD-D4\hellwyrm"
-```
-
-参考数据源为[不白给互动地图](https://bubaigei.com/d4/map/) S16 版本 20261207，页面标注来源为 [Helltides](https://helltides.com/)。本机验证使用了 7 个区域、269 个候选点。各区域按 `zones.json` 数组顺序排列，`origin` 为裁剪框的左上角，`size` 为宽高，`points` 与 `waypoints` 为底图像素坐标，`name` 为显示名称。`terrain.bin` 按区域依次保存二值地形，逐行排列，每字节低位在先，每区补齐到整字节。请勿将第三方数据或截图加入提交。
+内置 S16 数据包含 7 个区域、269 个候选点。各区域按 `zones.json` 数组顺序排列，`origin` 为裁剪框的左上角，`size` 为宽高，`points` 与 `waypoints` 为底图像素坐标，`name` 为显示名称。`terrain.bin` 按区域依次保存二值地形，逐行排列，每字节低位在先，每区补齐到整字节。
 
 ## 集成到安装包
 
-两个发布工作流均配置 Python 3.14，安装 `scripts/requirements-hellwyrm.txt` 中的固定版本。默认构建通过 `scripts/release_hellwyrm.py` 在临时目录获取上述 S16 数据，校验 8 个源文件后转换，再校验两份输出的 SHA-256。下载失败或版本变化会中止构建。更新数据源时需重新核对来源、许可、区域和点位，并同步更新校验值。
-
-本地可先运行 `python -m pip install --only-binary=:all: -r scripts/requirements-hellwyrm.txt`，再执行 `./scripts/Build-HongHUD.ps1`。也可用 `-HellwyrmAtlas D:\authorized-atlas` 指定具备分发权的预处理目录，跳过地图下载和 Python 转换。
+两个发布工作流和本地构建都从仓库的 `data/hellwyrm` 读取数据并校验 SHA-256，无需联网获取地图。更新时请核对来源、许可、区域和点位，并同步更新 `scripts/Build-HongHUD.ps1` 中的校验值。可用 `-HellwyrmAtlas` 指定其他有权分发的预处理目录。
 
 构建将 `zones.json` 和 `terrain.bin` 放入 `data/hellwyrm`，再调用随包悬浮层生成两个尺度的索引。ZIP 和 MSIX 封包后逐一比对四个文件与构建目录中的哈希。安装包不含转换环境、底图或原始点位文件。
 
