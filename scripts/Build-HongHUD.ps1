@@ -1,8 +1,9 @@
 ﻿param(
     [string]$Cache = (Join-Path ([IO.Path]::GetTempPath()) 'honghud-native-spike'),
-    [string]$Version = 'v0.0.6',
+    [string]$Version = 'v0.0.7',
     [switch]$StageOnly,
-    [switch]$Offline
+    [switch]$Offline,
+    [string]$HellwyrmAtlas
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -61,6 +62,28 @@ foreach($name in 'msvcp140','msvcp140_1','vcruntime140','vcruntime140_1') {
     Copy-Item $crt $bin
 }
 $assets=New-Item -ItemType Directory -Force "$stage/data/assets"
+$atlasDir = Join-Path $stage 'data/hellwyrm'
+$bundledAtlas = !$HellwyrmAtlas
+if ($bundledAtlas) { $HellwyrmAtlas = Join-Path $root 'data/hellwyrm' }
+$atlasHashes = @{
+    'zones.json' = 'AE41B0F3F605498EC29B710BDA650E21D131F60984CB4B4E58CD97876422AAFB'
+    'terrain.bin' = '5CCA037C6D66DE71CCF92E124F36EBA820BEF3E2BFBB7A492B0D4A99DE7F8483'
+}
+[void](New-Item -ItemType Directory $atlasDir)
+foreach ($name in $atlasHashes.Keys) {
+    $sourceFile = Get-Item -LiteralPath (Join-Path $HellwyrmAtlas $name)
+    $limit = if ($name -eq 'zones.json') { 128KB } else { 1MB }
+    if ($sourceFile.PSIsContainer -or !$sourceFile.Length -or $sourceFile.Length -gt $limit) {
+        throw "Invalid atlas file: $name"
+    }
+    Copy-Item -LiteralPath $sourceFile.FullName -Destination $atlasDir
+    if ($bundledAtlas -and (Get-FileHash -LiteralPath (Join-Path $atlasDir $name)).Hash -ne $atlasHashes[$name]) {
+        throw "Bundled atlas checksum mismatch: $name"
+    }
+}
+$prepare = Start-Process -FilePath "$bin/HongHUD-Overlay.exe" -WindowStyle Hidden -Wait -PassThru -ArgumentList @('--prepare-hellwyrm-index', ('"' + $atlasDir + '"'))
+if ($prepare.ExitCode -ne 0) { throw 'Could not prepare map indexes' }
+& "$PSScriptRoot/Test-HellwyrmPayload.ps1" -Stage $stage
 Copy-Item "$root/data/assets/ocr" $assets -Recurse
 Copy-Item "$root/data/assets/hub_*.webp" $assets
 $icons=Get-Content "$root/desktop_native/src/catalog.json" -Raw -Encoding UTF8 | ConvertFrom-Json

@@ -73,9 +73,13 @@ impl CapturePace {
         *self = Self::default();
     }
 
-    pub fn expedite_confirmation(&mut self, now: Instant) {
-        let deadline = now + Duration::from_millis(16);
+    pub fn expedite(&mut self, now: Instant, interval: Duration) {
+        let deadline = now + interval;
         self.next = Some(self.next.map_or(deadline, |next| next.min(deadline)));
+    }
+
+    pub fn expedite_confirmation(&mut self, now: Instant) {
+        self.expedite(now, Duration::from_millis(16));
     }
 
     pub fn activity(&mut self, now: Instant, scene: CaptureScene) {

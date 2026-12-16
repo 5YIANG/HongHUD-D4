@@ -1094,21 +1094,31 @@ function gearHint() {
 }
 const diagnosticsCheck = $('diagnostics-enabled');
 const diagnosticsLimit = $('diagnostics-max-mb');
-function diagnosticsSettings({enabled, maxMb, path, error, alwaysShowDetails = false}) {
+const miniMapCheck = $('hellwyrm-minimap');
+const worldMapCheck = $('hellwyrm-world');
+const settingsInputs = [detailsCheck, miniMapCheck, worldMapCheck, diagnosticsCheck, diagnosticsLimit];
+function diagnosticsSettings({enabled, maxMb, path, error, alwaysShowDetails = false, hellwyrmAvailable = false, hellwyrmMinimap = true, hellwyrmWorld = true}) {
+  $('hellwyrm-options').disabled = !hellwyrmAvailable;
+  $('hellwyrm-unavailable').hidden = hellwyrmAvailable;
+  $('hellwyrm-help').hidden = !hellwyrmAvailable;
+  miniMapCheck.checked = hellwyrmMinimap;
+  worldMapCheck.checked = hellwyrmWorld;
   detailsCheck.checked = alwaysShowDetails;
   if (category === 'gear') $('context-hint').textContent = gearHint();
   const feedback = $('settings-feedback');
   diagnosticsCheck.checked = enabled;
   diagnosticsLimit.value = String(maxMb);
-  detailsCheck.disabled = diagnosticsCheck.disabled = diagnosticsLimit.disabled = false;
+  for (const input of settingsInputs) input.disabled = false;
   $('diagnostics-log-path').textContent = path;
   feedback.textContent = error || '';
   feedback.hidden = !error;
 }
 function saveSettings(change) {
-  detailsCheck.disabled = diagnosticsCheck.disabled = diagnosticsLimit.disabled = true;
+  for (const input of settingsInputs) input.disabled = true;
   send(change);
 }
+miniMapCheck.onchange = () => saveSettings({hellwyrm_minimap:miniMapCheck.checked});
+worldMapCheck.onchange = () => saveSettings({hellwyrm_world:worldMapCheck.checked});
 detailsCheck.onchange = () => saveSettings({always_show_affix_details:detailsCheck.checked});
 diagnosticsCheck.onchange = () => saveSettings({perf_telemetry:diagnosticsCheck.checked});
 diagnosticsLimit.onchange = () => saveSettings({diagnostics_max_mb:Number(diagnosticsLimit.value)});

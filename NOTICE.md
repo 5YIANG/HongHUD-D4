@@ -28,6 +28,7 @@ For original contributions assigned under the [Contribution Assignment Agreement
 - **PaddlePaddle PP-OCRv6 tiny 模型与字典**：位于 `data/assets/ocr/`，遵循 Apache-2.0 协议（见 `data/assets/ocr/LICENSE-APACHE`）。
 - **ONNX Runtime**：发布包内附带其许可证与第三方声明（见 `licenses/`）。
 - **Microsoft WebView2 / Visual C++ 运行库**：版权归 Microsoft Corporation 所有。
+- **蠕虫候选点与地形特征**使用 S16 第三方地图数据，原资料标注来源为 [Helltides](https://helltides.com/)。第三方数据权利归各自权利人所有。
 - **游戏界面图标与公开配装数据**：来源于暗黑核（d2core）公开页面与暴雪暗黑破坏神 IV 官网职业页（图片来源见 data/panel-index.json），其版权归各自权利人所有。
 
 ---
@@ -52,4 +53,5 @@ The names `HongHUD`, `HongHUD-D4`, `洪哥暗黑4助手`, and all logos/icons in
 - **PaddlePaddle PP-OCRv6 tiny**: `data/assets/ocr/`, licensed under Apache-2.0 (`data/assets/ocr/LICENSE-APACHE`).
 - **ONNX Runtime**: bundled in release archives with its `LICENSE` and `ThirdPartyNotices.txt` under `licenses/`.
 - **Microsoft WebView2 / Visual C++ Redistributable**: Copyright Microsoft Corporation.
+- **Hellwyrm candidate locations and terrain features** use third-party S16 map data. The source credits [Helltides](https://helltides.com/). Third-party rights remain with their respective holders.
 - **Game UI icons & public build data**: sourced from public d2core planner pages and the Diablo IV class tabs at https://diablo4.blizzard.com/en-us/ (source URLs in data/panel-index.json); all rights remain with their respective owners.

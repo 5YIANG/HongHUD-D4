@@ -9,7 +9,7 @@ on:
       version:
         description: 'Release version tag (e.g. v0.0.2)'
         required: true
-        default: 'v0.0.6'
+        default: 'v0.0.7'
 
 permissions:
   contents: read
@@ -141,6 +141,7 @@ jobs:
             ${{ steps.highlights.outputs.notes }}
 
             ### 使用说明
+            - 已内置地狱狂潮蠕虫候选点地图数据，小地图和大地图标记默认开启，无需另行下载。
             - 完整解压 ZIP 后双击 `HongHUD-D4.exe`（默认使用 Windows 系统自带 WebView2 运行时）。
             - 仅通过 Windows 画面捕获与本机离线 OCR 工作，不读取游戏内存、不注入进程。
 

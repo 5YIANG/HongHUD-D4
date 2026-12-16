@@ -49,10 +49,16 @@ impl Direct2DOverlay {
         let brush = &self.brushes.boss;
         let tint = |r, g, b, a| brush.SetColor(&D2D1_COLOR_F { r, g, b, a });
         let scale = self.height as f32 / 1152.0;
+        // Leave the upper edge of the minimap clear for points and arrows.
+        let right = if self.hellwyrm.marks.mini {
+            self.width as f32 - self.height as f32 * 0.289
+        } else {
+            self.width as f32
+        };
         rt.SetTransform(&Matrix3x2 {
             M11: scale,
             M22: scale,
-            M31: (self.width as f32 - (width + 12.0) * scale).round(),
+            M31: (right - (width + 12.0) * scale).round(),
             M32: (35.0 * scale).round(),
             ..Default::default()
         });

@@ -66,6 +66,7 @@ try {
     $destination = Join-Path $out "HongHUD-D4-$Version-x64$suffix.msix"
     & $packer pack /f "$temp/mapping.txt" /p "$temp/product.msix" /o
     if ($LASTEXITCODE) { throw "MakeAppx failed with exit code $LASTEXITCODE." }
+    & "$PSScriptRoot/Test-HellwyrmPayload.ps1" -Stage $stagePath -Package "$temp/product.msix"
     Move-Item -LiteralPath "$temp/product.msix" -Destination $destination -Force
     Write-Output $destination
 } finally {

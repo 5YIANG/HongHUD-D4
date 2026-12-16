@@ -66,6 +66,10 @@ mod skill_captions;
 mod feedback_replay;
 
 #[cfg(test)]
+#[path = "hellwyrm_replay.rs"]
+mod hellwyrm_replay;
+
+#[cfg(test)]
 #[path = "warplan_replay.rs"]
 mod warplan_replay;
 
@@ -199,6 +203,7 @@ pub struct Direct2DOverlay {
     pub visible: bool,
     pub variant_idx: usize,
     pub num_variants: usize,
+    pub(crate) hellwyrm: crate::hellwyrm::Layer,
     pub affix_style: AffixStyle,
     pub affix_details: bool,
     always_show_details: bool,
@@ -206,6 +211,8 @@ pub struct Direct2DOverlay {
     pub(crate) talisman_plan: Option<std::sync::Arc<crate::talisman::Plan>>,
     pub detail_panel: Option<crate::matcher::RectI>,
     listening_for_alt: bool,
+    listening_for_zoom: bool,
+    pub(crate) map_wheel: bool,
     alt_down: bool,
     alt_tap: bool,
     pub rim_records: Vec<RimRecord>,
@@ -780,6 +787,7 @@ impl Direct2DOverlay {
                 variant_idx: 0,
                 num_variants,
                 rim_records: Vec::new(),
+                hellwyrm: Default::default(),
                 affix_style: AffixStyle::default(),
                 affix_details: false,
                 always_show_details: false,
@@ -787,6 +795,8 @@ impl Direct2DOverlay {
                 talisman_plan: None,
                 detail_panel: None,
                 listening_for_alt: false,
+                listening_for_zoom: false,
+                map_wheel: false,
                 alt_down: false,
                 alt_tap: false,
             })
@@ -824,12 +834,30 @@ impl Direct2DOverlay {
         self.alt_tap = false;
     }
 
-    unsafe fn comparison_key(&mut self, data: LPARAM) -> bool {
+    fn listen_for_zoom(&mut self, enable: bool) {
+        if self.listening_for_zoom == enable { return; }
+        let device = RAWINPUTDEVICE {
+            usUsagePage: 1, usUsage: 2,
+            dwFlags: if enable { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+            hwndTarget: if enable { self.hwnd } else { HWND::default() },
+        };
+        if unsafe { RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32) }.is_ok() {
+            self.listening_for_zoom = enable;
+        }
+    }
+
+    unsafe fn input_event(&mut self, data: LPARAM) -> bool {
         let mut input = RAWINPUT::default();
         let mut size = size_of::<RAWINPUT>() as u32;
         if GetRawInputData(HRAWINPUT(data.0 as _), RID_INPUT, Some((&mut input as *mut RAWINPUT).cast()),
             &mut size, size_of::<RAWINPUTHEADER>() as u32) == u32::MAX
-            || input.header.dwType != RIM_TYPEKEYBOARD.0 { return false; }
+            { return false; }
+        if self.listening_for_zoom && input.header.dwType == windows::Win32::UI::Input::RIM_TYPEMOUSE.0 {
+            // RI_MOUSE_WHEEL only. Do not consume or retain pointer movement.
+            self.map_wheel |= input.data.mouse.Anonymous.Anonymous.usButtonFlags & 0x0400 != 0;
+            return false;
+        }
+        if !self.listening_for_alt || input.header.dwType != RIM_TYPEKEYBOARD.0 { return false; }
         let key = input.data.keyboard;
         let down = key.Flags & 1 == 0;
         if matches!(key.VKey, 0x12 | 0xa4 | 0xa5) {
@@ -866,6 +894,8 @@ impl Direct2DOverlay {
     }
 
     pub fn poll_events(&mut self, has_affix_tooltip: bool, can_cycle: bool) -> OverlayEvent {
+        self.map_wheel = false;
+        self.listen_for_zoom(self.visible && self.hellwyrm.world_active());
         self.listen_for_alt(can_cycle && self.visible && self.window_shown);
         unsafe {
             let mut msg = MSG::default();
@@ -873,8 +903,8 @@ impl Direct2DOverlay {
             let mut affix_help = false;
             let mut cycle = false;
             while PeekMessageW(&mut msg, self.hwnd, 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_INPUT && self.listening_for_alt {
-                    cycle ^= self.comparison_key(msg.lParam);
+                if msg.message == WM_INPUT && (self.listening_for_alt || self.listening_for_zoom) {
+                    cycle ^= self.input_event(msg.lParam);
                 } else if msg.message == WM_HOTKEY {
                     let id = msg.wParam.0 as i32;
                     if id == HK_QUIT {
@@ -1058,8 +1088,12 @@ impl Direct2DOverlay {
         {
             return false;
         }
-        self.select_board_target(self.visible && paragon.and_then(|v| v.marks.first())
-            .is_some_and(|m| m.pitch >= target.height as f32 * 0.054), target);
+        // Offscreen pixel tests inspect the DC. Live maps share the board's
+        // transparent GPU surface and automatic DC fallback on device loss.
+        let map_plane = self.hellwyrm.marks.visible() && target.hwnd != self.hwnd;
+        let board = paragon.and_then(|v| v.marks.first())
+            .is_some_and(|m| m.pitch >= target.height as f32 * 0.054);
+        self.select_board_target(self.visible && (board || map_plane), target);
         if self.draw(build, m, target, frame, paragon, warplan, expertise, affixes, feedback, game_class, &mut authorize) {
             return true;
         }
@@ -1332,7 +1366,16 @@ impl Direct2DOverlay {
             }
 
 
-            let status = if let Some(class) = game_class.filter(|class| class.id() != build.class_name) {
+            let worms = &self.hellwyrm.marks;
+            let status = if self.visible && worms.visible() {
+                self.draw_hellwyrms(worms);
+                let map = if worms.mini { "小地图" } else { "大地图" };
+                if worms.arrow.is_some() {
+                    format!("地狱狂潮 · {}  |  箭头指向最近的蠕虫候选点  ·  F9 隐藏", worms.zone)
+                } else {
+                    format!("地狱狂潮 · {}  |  {map}蠕虫候选点 {}  ·  F9 隐藏", worms.zone, worms.points.len())
+                }
+            } else if let Some(class) = game_class.filter(|class| class.id() != build.class_name) {
                 format!("游戏角色是{}，当前配装适用于{}", class_label(class.id()), build.class_label())
             } else if let Some(view) = feedback.shards {
                 format!("{}  |  {} · {}", view.summary(build, self.variant_idx), build.bd, variant.name)
@@ -1466,7 +1509,7 @@ impl Direct2DOverlay {
                     .FillRoundedRectangle(&pill_rect, &self.brushes.hud_bg);
                 self.d2d_rt
                     .DrawRoundedRectangle(&pill_rect, &self.brushes.hud_border, 1.2, None);
-                let fg = if (m.locked || paragon.is_some_and(|p| p.visible_marks(self.width, self.height).next().is_some() || !p.controls.is_empty())
+                let fg = if (worms.visible() || m.locked || paragon.is_some_and(|p| p.visible_marks(self.width, self.height).next().is_some() || !p.controls.is_empty())
                     || affixes.into_iter().flatten().any(|view| !view.rows.is_empty()
                         || !view.sockets.marks.is_empty() || view.power_matches())) && self.visible
                 {
@@ -1695,6 +1738,29 @@ impl Direct2DOverlay {
             y += block.height;
         }
         Ok(rect)
+    }
+
+    unsafe fn draw_hellwyrms(&self, marks: &crate::hellwyrm::Marks) {
+        if let Some(vertices) = marks.arrow {
+            let [a, b, c] = vertices.map(|(x,y)| D2D_POINT_2F { x:x as f32, y:y as f32 });
+            let stroke = (marks.radius as f32 * 0.55).max(2.0);
+            for (brush, width) in [(&self.brushes.badge_bg, stroke+3.), (&self.brushes.gold_ring, stroke)] {
+                self.d2d_rt.DrawLine(a, b, brush, width, None);
+                self.d2d_rt.DrawLine(c, b, brush, width, None);
+            }
+        }
+        for &(x, y) in &marks.points {
+            let center = D2D_POINT_2F { x: x as f32, y: y as f32 };
+            let radius = marks.radius as f32;
+            let ring = D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius };
+            let stroke = (radius * 0.31).max(1.5);
+            self.d2d_rt.DrawEllipse(&ring, &self.brushes.badge_bg, stroke + 2.5, None);
+            self.d2d_rt.DrawEllipse(&ring, &self.brushes.gold_ring, stroke, None);
+            let dot = D2D1_ELLIPSE { point: center, radiusX: stroke, radiusY: stroke };
+            self.d2d_rt.FillEllipse(&dot, &self.brushes.badge_bg);
+            let dot = D2D1_ELLIPSE { point: center, radiusX: stroke * 0.65, radiusY: stroke * 0.65 };
+            self.d2d_rt.FillEllipse(&dot, &self.brushes.text_gold);
+        }
     }
 
     unsafe fn draw_warplan_mark(&self, mark: &crate::warplan::WarplanMark) {
