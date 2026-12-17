@@ -1786,11 +1786,16 @@ impl Direct2DOverlay {
     unsafe fn draw_paragon_mark(&self, mark: &Mark, (x, y): (f32, f32)) {
         let center = D2D_POINT_2F { x, y };
         let stroke = (mark.pitch * 0.044).clamp(1.4, 3.2);
-        let radius = mark.pitch * 0.395;
         match mark.kind {
-            MarkKind::Node | MarkKind::Glyph => {
-                let brush = if mark.kind == MarkKind::Glyph { &self.brushes.violet_ring } else { &self.brushes.gold_ring };
-                self.d2d_rt.DrawEllipse(&D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius }, brush, stroke, None);
+            MarkKind::Node => {
+                // Keep the ring well inside the cell so the game's red
+                // pre-connection markers at the cell edges stay visible.
+                let radius = mark.pitch * 0.30;
+                self.d2d_rt.DrawEllipse(&D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius }, &self.brushes.gold_ring, stroke, None);
+            }
+            MarkKind::Glyph => {
+                let radius = mark.pitch * 0.395;
+                self.d2d_rt.DrawEllipse(&D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius }, &self.brushes.violet_ring, stroke, None);
             }
             MarkKind::Gate => {
                 let reach = mark.pitch * 0.475;

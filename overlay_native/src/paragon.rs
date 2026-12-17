@@ -1899,10 +1899,10 @@ fn draw_selected(
         }
         let label = match kind {
             MarkKind::Gate => gate_label(c as i32, r as i32, x, y),
-            MarkKind::Glyph => board.glyphs.iter().find(|glyph| glyph.cell == *cell).map(|glyph| {
-                glyph.rank.map_or_else(|| format!("目标·{}", glyph.name),
-                    |rank| format!("目标·{} {rank}级", glyph.name))
-            }),
+            // Only the glyph's name is drawn, centred on its socket ring.
+            // Rank and the "目标·" prefix would clutter the small ring.
+            MarkKind::Glyph => board.glyphs.iter().find(|glyph| glyph.cell == *cell)
+                .map(|glyph| glyph.name.clone()),
             MarkKind::Node => None,
         };
         marks.push(Mark { x: x + 0.5, y: y + 0.5, pitch, kind, label });
@@ -1935,7 +1935,7 @@ mod tests {
         let glyphs: Vec<_> = shown.iter().filter(|(m, _)| m.kind == MarkKind::Glyph).collect();
         assert_eq!(glyphs.len(), 1);
         let (glyph, (x, y)) = glyphs[0];
-        assert_eq!(glyph.label.as_deref(), Some("目标·利用 150级"));
+        assert_eq!(glyph.label.as_deref(), Some("利用"));
         assert!((x - 2276.).hypot(y - 434.) <= 3., "glyph ({x}, {y})");
         println!("visible={} glyph=({x},{y})", shown.len());
         assert!(solve(false).marks.is_empty());
@@ -1992,7 +1992,7 @@ mod tests {
             let marks: Vec<_> = view.marks.iter().map(|m| (m.x, m.y, m.kind)).collect();
             assert_eq!(marks, [(352.5, 32.5, MarkKind::Gate), (448.5, 320.5, MarkKind::Glyph),
                                (160.5, 448.5, MarkKind::Node)]);
-            assert_eq!(view.marks[1].label.as_deref(), Some("目标·Glyph 15级"));
+            assert_eq!(view.marks[1].label.as_deref(), Some("Glyph"));
             assert_eq!(view.portals.len(), usize::from(matches!(state, Pending(_))));
             assert_eq!(view.instruction.as_deref(), Some("等待确认接门"));
             assert_eq!(view.marks[0].label.as_deref(), match state {
@@ -2001,11 +2001,18 @@ mod tests {
                 _ => None,
             });
             // The tooltip touches only the caption, not the gate diamond.
-            view.hover_rect = Some(RectI { x: 400, y: 55, w: 60, h: 40 });
+            let card = RectI { x: 400, y: 55, w: 60, h: 40 };
+            view.hover_rect = Some(card);
             let gate_visible = view.visible_marks(width as i32, width as i32)
                 .any(|(m, _)| m.kind == MarkKind::Gate);
             assert!(gate_visible);
-            assert!(view.captions(width as i32, width as i32).placed.is_empty());
+            // Captions may move to another side, but must never overlap the
+            // hover card that covers the original slot.
+            for (_, r) in view.captions(width as i32, width as i32).placed {
+                let overlap = r.x < card.x + card.w && r.x + r.w > card.x
+                    && r.y < card.y + card.h && r.y + r.h > card.y;
+                assert!(!overlap, "caption {r:?} overlaps hover card {card:?}");
+            }
             view.hover_rect = Some(RectI { x: 343, y: 32, w: 60, h: 40 });
             assert!(!view.visible_marks(width as i32, width as i32)
                 .any(|(m, _)| m.kind == MarkKind::Gate));
