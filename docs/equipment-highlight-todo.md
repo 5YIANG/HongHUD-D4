@@ -4,7 +4,7 @@
 
 ## 头盔逐行核对
 
-简中键鼠 2560×1440。[双卡实图](../overlay_native/tests/fixtures/equipment/helm-combo.png)左侧已装「主宰的奇观兜帽」，右侧焦点「无惧威压符文小帽」。[单卡实图](../overlay_native/tests/fixtures/equipment/helm-equipped.png)重复展示左侧同一件。表中为实图回放，含 09 独立核对的插槽。尚无整件与攻略完全相符的实卡。
+简中键鼠 2560×1440。[双卡实图](../test/fixtures/equipment/helm-combo.png)左侧已装「主宰的奇观兜帽」，右侧焦点「无惧威压符文小帽」。[单卡实图](../test/fixtures/equipment/helm-equipped.png)重复展示左侧同一件。表中为实图回放，含 09 独立核对的插槽。尚无整件与攻略完全相符的实卡。
 
 | 项目与原键 | 攻略 | 已装 789，单卡与双卡左侧 | 焦点 850，双卡右侧 |
 | --- | --- | --- | --- |
@@ -19,8 +19,8 @@
 | G4 · 7 `gearEffects.aspect[key]` | 总护甲值增加 100–150%，闪避冷却时间增加 100% | 3 行，实读 100%、区间及 100% 代价 | 0 行 |
 | R1 · 8 `sockets[0]`、`[1]` | 策尔、加尔 | 组合标题 1、条件 2、效果 2、溢出 1 | 0 行，损失区“插槽 (2)”不计 |
 
-- [词条与基础值](highlight-equipment.md#基础属性固有行强化与回火)分别为 **已装 1/5、焦点 2/5**。已装的[标题、力量与刻印](../overlay_native/src/equipment_browse.rs)在双卡的行中心 y=149、326、468、500、530，单卡为 203、380、523、554、584。两次各 5 行，另有 6 行符文。初版把下方六行都画成威能，两处合计多画 12 行。[原始失败记录](../overlay_native/tests/equipment-08-browse-initial.jsonl)保留供回归，修后威能止于供品标题前。
-- [套装与条件](highlight-equipment.md#威能与套装逐行核对)由 `Talisman_SealAffix_Set_Barbarian_01_MaxFury` 查 `gearEffects.horadric`。目录的 `condition.setKey=Talisman_Barb_01`、`value=2` 只给出门槛。+11% 怒气上限仅通过[合成文字](../overlay_native/src/gear_effects.rs)验证，不能把 `rolls[0]=1` 当百分数。[同套双手锤](../overlay_native/tests/fixtures/equipment/set-damage.png)实读套装名与 +18%[x] 伤害两行，不能代证头盔效果、实际件数、至少一件对应神符或已激活。
+- [词条与基础值](highlight-equipment.md#基础属性固有行强化与回火)分别为 **已装 1/5、焦点 2/5**。已装的[标题、力量与刻印](../src/overlay/src/equipment_replay/browse.rs)在双卡的行中心 y=149、326、468、500、530，单卡为 203、380、523、554、584。两次各 5 行，另有 6 行符文。初版把下方六行都画成威能，两处合计多画 12 行。[原始失败记录](../test/baselines/equipment-08-browse-initial.jsonl)保留供回归，修后威能止于供品标题前。
+- [套装与条件](highlight-equipment.md#威能与套装逐行核对)由 `Talisman_SealAffix_Set_Barbarian_01_MaxFury` 查 `gearEffects.horadric`。目录的 `condition.setKey=Talisman_Barb_01`、`value=2` 只给出门槛。+11% 怒气上限仅通过[合成文字](../src/shared/build_data/gear_effects.rs)验证，不能把 `rolls[0]=1` 当百分数。[同套双手锤](../test/fixtures/equipment/set-damage.png)实读套装名与 +18%[x] 伤害两行，不能代证头盔效果、实际件数、至少一件对应神符或已激活。
 - [符文逐行读数](highlight-runes.md)来自 `Rune_Condition_CastRepeatSkill` 与 `Rune_Effect_CritBuff`。卡面显示施放 5 个技能、疲惫 3 秒、标注 1 次，暴击几率提高 **24%**、持续 5 秒、最多提高 10%，溢出获得多层效果。目录基础值 **2%**、冷却 **1 秒** 单列。战斗触发次数与层数未知。[同图换方案](highlight-socket-cards.md)后，25BM 第 3 套仅条件 2 行，25Cq 第 5 套仅效果和溢出共 3 行，第 4 套零行。
 
 ## 08 其余验收与缺口
@@ -40,18 +40,18 @@
 仓库根目录执行。首行包含对旧版多标 12 行的断言。以下只核历史事件，不会启动游戏。
 
 ```powershell
-node --test scripts/check-equipment-browse.test.cjs
-node scripts/check-equipment-sort.cjs
-node scripts/check-equipment-opening.cjs
-node scripts/check-equipment-smith.cjs
-node scripts/check-equipment-stash.cjs overlay_native/tests/equipment-08-guard.jsonl
+node --test test/overlay/check-equipment-browse.test.cjs
+node test/overlay/check-equipment-sort.cjs
+node test/overlay/check-equipment-opening.cjs
+node test/overlay/check-equipment-smith.cjs
+node test/overlay/check-equipment-stash.cjs test/baselines/equipment-08-guard.jsonl
 ```
 
 按 [03 导出](highlight-import.md)将 `D4_IMPORT_EXPORT` 指向含 `gearEffects`、`gearMods` 和 `gearSockets` 的 55 份桌面会话，按 [02 环境](highlight-baseline.md)准备测试程序旁的 `onnxruntime.dll`。在同一目录复跑来源和装备专项。
 
 ```powershell
-node scripts/check-gear-traits.cjs $env:D4_IMPORT_EXPORT
-node scripts/check-gear-sockets.cjs $env:D4_IMPORT_EXPORT
-$env:D4_EQUIPMENT_WGC = (Resolve-Path overlay_native/tests/fixtures/equipment).Path
-cargo test --release --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- item_power_on_real glove_rail_replay equipment_replay::browse:: gear_effects:: affix::comparison::tests:: affix::traits:: affix::sockets:: gear_runes:: affix::fade_replay:: temper:: red_loss_rows_across_scales --include-ignored --test-threads=1 --nocapture
+node test/overlay/check-gear-traits.cjs $env:D4_IMPORT_EXPORT
+node test/overlay/check-gear-sockets.cjs $env:D4_IMPORT_EXPORT
+$env:D4_EQUIPMENT_WGC = (Resolve-Path test/fixtures/equipment).Path
+cargo test --release --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- item_power_on_real glove_rail_replay equipment_replay::browse:: gear_effects:: affix::comparison::tests:: affix::traits:: affix::sockets:: gear_runes:: affix::fade_replay:: temper:: red_loss_rows_across_scales --include-ignored --test-threads=1 --nocapture
 ```

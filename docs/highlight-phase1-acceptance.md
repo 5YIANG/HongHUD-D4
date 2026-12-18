@@ -11,7 +11,7 @@
 2026-12-12，简中键鼠，25BM 第 5 套。旧包把带标题栏的 2562×1390 整窗交给识别，背包双卡和技能树能停在空闲，巅峰盘会等待确认职业。实测游戏客户区从屏幕 (0, 38) 开始，大小 2560×1351。WGC 在原有逐行复制中跳过左侧 1 像素和顶部 38 像素，偏移来自系统窗口边界。鼠标、浮层和 GDI 使用同一客户区。无边框画面尺寸与客户区一致时直接读取。
 
 - 新包在背包启动后识别为野蛮人，同一件传奇裤子从空闲恢复到 `affixes`。本次实机日志也记录到 `paragon_locked` 和技能树 `locked`。未逐节点验收。
-- [窗口样本](../overlay_native/tests/fixtures/class/window-gear.png)仅留测试区域。用打包的 CPU ORT 运行 `item_changes_from_game_tooltips`，两张裤子卡各扫描一次，怒气回复 3 → 4、力量增加 83。生命上限不在这套裤子的目标里。原 1440p 两组胸甲回放也通过。
+- [窗口样本](../test/fixtures/class/window-gear.png)仅留测试区域。用打包的 CPU ORT 运行 `item_changes_from_game_tooltips`，两张裤子卡各扫描一次，怒气回复 3 → 4、力量增加 83。生命上限不在这套裤子的目标里。原 1440p 两组胸甲回放也通过。
 - `maximized_client_identifies_panels_on_cold_start` 分别从三页启动，另测技能栏独立投票。`wgc_client_coordinates_exclude_chrome_and_reject_stale_frames` 验证窗口、无边框和尺寸不一致的帧。1351 高度的职业页签仅实测野蛮人。无边框和铁匠本次用回放，未切换游戏设置。[铁匠小号红字](highlight-equipment.md#小号红字与双侧确认)仍漏生命上限减少 388。
 
 ## 左上角常驻状态
@@ -24,7 +24,7 @@
 
 2026-12-12，野蛮人切术士。旧版从装备槽确认野蛮人后停止采样技能栏，错过选角画面就可能一直沿用旧职业。修前用野蛮人装备页接术士技能树，2110 ms 断言仍为野蛮人。修后保持 100 ms 采样间隔，当前帧没有明确槽位布局时重新看技能图标或职业徽记。1 秒内两次一致的新证据能替换旧槽位结论。单次闪动、资源球颜色和画面遮挡不能推翻槽位确认。
 
-回归用例 `missed_lobby_rechecks_skills_and_emblem_after_equipment` 复用同一个识别器，不发送选角、切窗或重置信号。覆盖野蛮人装备页转术士和圣骑士，以及 2560×1351 野蛮人和[术士技能栏](../overlay_native/tests/fixtures/class/window-warlock.png)往返。窗口样本仅保留职业徽记、关闭按钮和技能栏区域。常规测试 282 通过，86 按条件忽略。新版实机启动后在当前术士角色读到 Warlock，状态为 class_mismatch。未实机重复登出换角。角色识别不改用户选定的攻略。术士配野蛮人 25BM 时暂停高亮，换成术士攻略后才应显示术士目标。
+回归用例 `missed_lobby_rechecks_skills_and_emblem_after_equipment` 复用同一个识别器，不发送选角、切窗或重置信号。覆盖野蛮人装备页转术士和圣骑士，以及 2560×1351 野蛮人和[术士技能栏](../test/fixtures/class/window-warlock.png)往返。窗口样本仅保留职业徽记、关闭按钮和技能栏区域。常规测试 282 通过，86 按条件忽略。新版实机启动后在当前术士角色读到 Warlock，状态为 class_mismatch。未实机重复登出换角。角色识别不改用户选定的攻略。术士配野蛮人 25BM 时暂停高亮，换成术士攻略后才应显示术士目标。
 
 ## 切窗保留已确认职业
 
@@ -34,7 +34,7 @@
 
 ## 建议先试的三组操作
 
-在本机项目根目录双击 `Start-HongHUD-D4.bat` 或直接打开这次生成的 `HongHUD-D4.exe`。换用 ZIP 时先完整解压。关闭助手桌面窗口会退出它启动的浮层。
+在本机项目根目录双击 `Start-HongHUD.bat` 或直接打开这次生成的 `HongHUD-D4.exe`。换用 ZIP 时先完整解压。关闭助手桌面窗口会退出它启动的浮层。
 
 | 角色和攻略 | 操作 | 预期与限制 |
 | --- | --- | --- |
@@ -72,10 +72,11 @@ SHA-256  B0FD808C54A7CB46D3E25DBF3E5944F674263C92C76265308A2F4B44E03EF9ED
 复验可沿用[导入回放](highlight-import.md)和[职业回放](highlight-input-realms.md)的环境变量。先导出全部 55 套会话，再运行依赖这些会话的脚本。前台计时单独运行。
 
 ```powershell
-node scripts/check-highlight-coverage.cjs
-cargo test --locked --offline --manifest-path desktop_native/Cargo.toml -- --include-ignored --test-threads=1
-node --test desktop_native/tests/*.test.cjs scripts/*.test.cjs
-cargo test --locked --offline --release --manifest-path overlay_native/Cargo.toml
-cargo test --locked --offline --release --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- skill_progress::identity:: character_class:: scene:: window_change_during_draw failed_submission --include-ignored --test-threads=1
-cargo test --locked --offline --release --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- desktop_session::tests::class_mechanics_reach desktop_session::tests::exported_plans_reach equipment_replay::both_25cq_screens_highlight equipment_replay::item_power_on_real_cards warplan::tests::nine_mouse_branches warplan::tests::every_exported_variant warplan::tests::native_frames wrapped_unique_star_recovers empty_socket_cards --ignored --test-threads=1
+node test/integration/check-highlight-coverage.cjs
+cargo test --locked --offline --manifest-path src/desktop/Cargo.toml -- --include-ignored --test-threads=1
+$tests = Get-ChildItem test -Recurse -File -Filter '*.test.cjs'
+node --test $tests.FullName
+cargo test --locked --offline --release --manifest-path src/overlay/Cargo.toml
+cargo test --locked --offline --release --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- skill_progress::identity:: character_class:: scene:: window_change_during_draw failed_submission --include-ignored --test-threads=1
+cargo test --locked --offline --release --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- desktop_session::tests::class_mechanics_reach desktop_session::tests::exported_plans_reach equipment_replay::both_25cq_screens_highlight equipment_replay::item_power_on_real_cards warplan::tests::nine_mouse_branches warplan::tests::every_exported_variant warplan::tests::native_frames wrapped_unique_star_recovers empty_socket_cards --ignored --test-threads=1
 ```

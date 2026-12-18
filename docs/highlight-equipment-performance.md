@@ -8,7 +8,7 @@
 
 ## 实机旧版的耗时
 
-从[逐侧记录](../overlay_native/tests/equipment-08-perf.jsonl)首行复算。仅保留扫描号、侧别和相对毫秒。首对包含冷启动。首件在悬停 257.522 ms 后定位，338.930 ms 时派发，模型初始化花费 145.723 ms，OCR 花费 116.142 ms，600.338 ms 就绪，617.308 ms 绘制提交。全部 28 侧的提交 P50 / P95 为 470.909 / 617.308 ms。
+从[逐侧记录](../test/baselines/equipment-08-perf.jsonl)首行复算。仅保留扫描号、侧别和相对毫秒。首对包含冷启动。首件在悬停 257.522 ms 后定位，338.930 ms 时派发，模型初始化花费 145.723 ms，OCR 花费 116.142 ms，600.338 ms 就绪，617.308 ms 绘制提交。全部 28 侧的提交 P50 / P95 为 470.909 / 617.308 ms。
 
 | 已预热样本 | 等待阶段，P50 / P95 | OCR，P50 / P95 | 从悬停到提交，P50 / P95 |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 
 - A 为原版。B 进入已确认的装备场景、有配装目标且得到新帧时，向有界队列非阻塞地发送一次准备命令。原 OCR 工作线程持有唯一模型。离页清掉卡片，返回复用已初始化的模型。空目标、其他页面和缓存帧不触发预热。首次扫描的诊断字段 `prewarm_ms` 记录准备耗时，剩余等待可能包含在 `queue_ms` 中。
 - C 在 B 上增加一个等待中的已装侧名额。焦点仍在处理时，必须从后续新帧确认已装侧稳定，才提前排入首次尝试。模型依次读取两侧，不增加工作线程或抓帧，最多暂存一份额外裁图和对应目标。离页后跳过尚未开始的旧已装任务。两侧结果发布仍核对各自代次和文字位置。下表测量的 C 未包含随后增加的旧焦点提前取消。
-- 首轮逐项 A、B、C，次轮逐项 C、B、A。每次只跑一个进程。使用 [02 同一批标注](../overlay_native/tests/equipment-baseline.json)和 1200 ms 时间窗，每版每轮均 9/9 个正侧、27/27 行、3/3 个错槽负侧，无误亮、漏行、超时、可观测闪烁或超过 300 ms 的正侧。每轮连续浏览 12 步命中 10 件 26 行，丢弃两份过期回复，4 次空白检查均清除。release 常规测试 B 154 项、C 155 项通过，各 21 项默认忽略。另行运行 02、浏览和返场测试。
+- 首轮逐项 A、B、C，次轮逐项 C、B、A。每次只跑一个进程。使用 [02 同一批标注](../test/baselines/equipment-baseline.json)和 1200 ms 时间窗，每版每轮均 9/9 个正侧、27/27 行、3/3 个错槽负侧，无误亮、漏行、超时、可观测闪烁或超过 300 ms 的正侧。每轮连续浏览 12 步命中 10 件 26 行，丢弃两份过期回复，4 次空白检查均清除。release 常规测试 B 154 项、C 155 项通过，各 21 项默认忽略。另行运行 02、浏览和返场测试。
 
 | 版本 | 02 冷 P95 两轮 | 02 热 P95 两轮 | 02 合并热 P50 / P95 | 连续浏览首件两轮 | 浏览余下 18 件 P50 / P95 |
 | --- | --- | --- | --- | --- | --- |
@@ -37,7 +37,7 @@
 
 ## 复验
 
-在仓库根目录执行 `node scripts/check-equipment-perf.cjs`。可依次传入记录和 02 标注的相对路径。[脚本](../scripts/check-equipment-perf.cjs)核对全部 28 侧实机时间、初测与正式回放的逐侧结果、浏览顺序、中断、返场和正式回放的 P95 门槛。时间均为 ms。记录中的 `first` 是候选首次定位，`ready` 是识别就绪，实机 `total` 为绘制提交。双卡回放的已装侧与焦点侧采用同一起点。
+在仓库根目录执行 `node test/performance/check-equipment-perf.cjs`。可依次传入记录和 02 标注的相对路径。[脚本](../test/performance/check-equipment-perf.cjs)核对全部 28 侧实机时间、初测与正式回放的逐侧结果、浏览顺序、中断、返场和正式回放的 P95 门槛。时间均为 ms。记录中的 `first` 是候选首次定位，`ready` 是识别就绪，实机 `total` 为绘制提交。双卡回放的已装侧与焦点侧采用同一起点。
 
 在 [02 环境](highlight-baseline.md)的 release 测试程序旁放置项目配套的 onnxruntime.dll。以下命令在仓库根目录串行验证当前版本。比较构建时保持模型、截图和标注不变，按上面的相反顺序各跑一轮。诊断测试不需要运行游戏。
 
@@ -49,7 +49,7 @@ $tests = @(
     'affix::tests::prepare_and_reenter_without_scanning_blank_frames'
 )
 foreach ($test in $tests) {
-    cargo test --release --locked --offline --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay $test -- --ignored --exact --test-threads=1 --nocapture
+    cargo test --release --locked --offline --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay $test -- --ignored --exact --test-threads=1 --nocapture
     if ($LASTEXITCODE -ne 0) { throw $test }
 }
 ```
@@ -60,7 +60,7 @@ foreach ($test in $tests) {
 
 默认 release 164 通过，27 忽略。另跑 `affix::` 含手动项 49 通过，覆盖 1 ms 内撤销已提交文字、关页后原图立即重开时两份旧失败回包和重新派发。空白帧预热 38.546 ms，首件和返场 132.966、127.397 ms，第二次不重复初始化。两轮真实头盔双卡切单卡均从 850 焦点与 789 已装切到 789 单卡，双卡分别 231.141、219.014 ms，单卡 105.566、108.614 ms，均仅标 5 行。两次浏览各 26 行、过期丢弃 2 份、空白 4 次。目录、55 份会话和铁匠离屏验证通过。
 
-用 `node scripts/check-equipment-stash.cjs overlay_native/tests/equipment-08-guard.jsonl` 复算[合入记录](../overlay_native/tests/equipment-08-guard.jsonl)。两轮均 27/27 行，3 个负侧正确，零闪烁、超时和超 300 ms。每轮冷 3 侧，P50 / P95 依次为 158.232 / 163.153、168.623 / 195.238 ms。热 6 侧依次为 124.798 / 219.353、110.300 / 195.227 ms，符合 02 静态门槛。与三版严格串行对照分列，此时其他进程有单线程编译。
+用 `node test/overlay/check-equipment-stash.cjs test/baselines/equipment-08-guard.jsonl` 复算[合入记录](../test/baselines/equipment-08-guard.jsonl)。两轮均 27/27 行，3 个负侧正确，零闪烁、超时和超 300 ms。每轮冷 3 侧，P50 / P95 依次为 158.232 / 163.153、168.623 / 195.238 ms。热 6 侧依次为 124.798 / 219.353、110.300 / 195.227 ms，符合 02 静态门槛。与三版严格串行对照分列，此时其他进程有单线程编译。
 
 ## 快速换物时停止过期读卡
 
@@ -70,7 +70,7 @@ A 为原识别逻辑。B 在每批最多六行识别前核对当前卡片的代�
 
 ### 同机交错测量
 
-使用 25BM/5 会话，原生简中 2560×1440。A 和 B 均为 release，在同一台机器上按 ABBA、BAAB 各跑一次，每个进程独立预热，按顺序测试一对冷启动双卡、两对未中断热双卡和六对快速换物。快速换物先派发[旧头盔](../overlay_native/tests/fixtures/equipment/eternal-helm.png)，约 20 或 55 ms 后直接送入一张可读的[胸甲双卡](../overlay_native/tests/fixtures/equipment/chest-leg.png)或[头盔双卡](../overlay_native/tests/fixtures/equipment/helm-combo.png)。每 30 ms 提供一帧，约 2 ms 轮询。两版各 24 次快速换物，胸甲两侧各 2 行，头盔焦点 2 行、已装 1 行。没有一次旧回包改变新卡。A 的 24 份旧任务全部读完，B 的 24 份都提前停止。
+使用 25BM/5 会话，原生简中 2560×1440。A 和 B 均为 release，在同一台机器上按 ABBA、BAAB 各跑一次，每个进程独立预热，按顺序测试一对冷启动双卡、两对未中断热双卡和六对快速换物。快速换物先派发[旧头盔](../test/fixtures/equipment/eternal-helm.png)，约 20 或 55 ms 后直接送入一张可读的[胸甲双卡](../test/fixtures/equipment/chest-leg.png)或[头盔双卡](../test/fixtures/equipment/helm-combo.png)。每 30 ms 提供一帧，约 2 ms 轮询。两版各 24 次快速换物，胸甲两侧各 2 行，头盔焦点 2 行、已装 1 行。没有一次旧回包改变新卡。A 的 24 份旧任务全部读完，B 的 24 份都提前停止。
 
 表中为 ms，按最近秩列出 P50 / P95。从收到新卡首张可读图开始，计到扫描器返回正确行。未计游戏悬停、淡入、抓帧、提交或实际显示。每组的样本数为每版独立计数。
 
@@ -85,12 +85,12 @@ A 为原识别逻辑。B 在每批最多六行识别前核对当前卡片的代�
 
 ### 复验与限制
 
-- 用 `node scripts/check-equipment-interrupt.cjs` 复算[交错回放记录](../overlay_native/tests/equipment-08-interrupt.jsonl)，也可指定记录路径。每行保存一个进程，`cold` 是首次读卡，`samples` 是其余八对。仅保留槽位、命中数、相对时间和是否取消。
-- 在 [02 的 release 环境](highlight-baseline.md)设置 `D4_IMPORT_EXPORT` 指向含 `25BM-5.json` 的目录，使用随包 Windows ORT。对照版只加入 [回放文件](../overlay_native/src/affix_fade_replay.rs) 的 `replace_a_running_read_with_a_complete_pair` 测试，保留原识别逻辑。下方命令在 B 上也会跑到首批完成后取消、同一模型重读的断言，核对原始 OCR 文字和坐标逐项一致。
+- 用 `node test/overlay/check-equipment-interrupt.cjs` 复算[交错回放记录](../test/baselines/equipment-08-interrupt.jsonl)，也可指定记录路径。每行保存一个进程，`cold` 是首次读卡，`samples` 是其余八对。仅保留槽位、命中数、相对时间和是否取消。
+- 在 [02 的 release 环境](highlight-baseline.md)设置 `D4_IMPORT_EXPORT` 指向含 `25BM-5.json` 的目录，使用随包 Windows ORT。对照版只加入 [回放文件](../src/overlay/src/affix/fade_replay.rs) 的 `replace_a_running_read_with_a_complete_pair` 测试，保留原识别逻辑。下方命令在 B 上也会跑到首批完成后取消、同一模型重读的断言，核对原始 OCR 文字和坐标逐项一致。
 - B 的 release 默认测试 213 通过、52 忽略。另跑装备、原生 OCR、装备回放和 F8 布局，含需要本地素材的专项 90 项全过。02 的调参和保留集分别 3/3、6/6 正侧，合计 27/27 行、3/3 错槽负侧，无误亮、漏行或超时。
 
 ```powershell
-cargo test --release --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- affix::fade_replay:: --include-ignored --nocapture --test-threads=1
+cargo test --release --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- affix::fade_replay:: --include-ignored --nocapture --test-threads=1
 ```
 
 与拉赫尔、巅峰盘避让合入后，本分支 release 默认 219 通过、56 忽略。再跑换物、佣兵与巅峰文字布局专项 12 项全过。另用复算脚本核对两组共 8 进程的记录。
@@ -137,7 +137,7 @@ cargo test --release --offline --locked -j1 --manifest-path overlay_native/Cargo
 
 ### 低清红字复读未采用
 
-2026-12-12。以 `3bc37ce` 为基线的独立实验采用[裤子、稀有胸甲和头盔](../overlay_native/tests/fixtures/equipment)三张 WGC 图，CatmullRom 缩放至宽 1024、1120、1280、1440 后用 JPEG 质量 60 到 85 步长 5 编码。72 个样本的 389 行用于比较两版差异。候选只在原版小号损失红字缺正号时，要求原读同名和末位数字一致、色差复查数字一致、红通道及红绿亮度两次复读都给出相同带正号整数，最后再用已装同名同单位带区间的数字核对。
+2026-12-12。以 `3bc37ce` 为基线的独立实验采用[裤子、稀有胸甲和头盔](../test/fixtures/equipment)三张 WGC 图，CatmullRom 缩放至宽 1024、1120、1280、1440 后用 JPEG 质量 60 到 85 步长 5 编码。72 个样本的 389 行用于比较两版差异。候选只在原版小号损失红字缺正号时，要求原读同名和末位数字一致、色差复查数字一致、红通道及红绿亮度两次复读都给出相同带正号整数，最后再用已装同名同单位带区间的数字核对。
 
 仅宽 1024、质量 75 和 80 的裤子双卡恢复了 453 生命损失，其余行与原版逐字逐框相同。已装数字换掉即不成立。102 侧旧回放双侧确认 50/51 不变。24 次局部双复读额外 P50 / P95 为 5.679 / 7.850 ms。冻结代码后另跑独立铁匠 `smith_comparison_from_two_live_ocr_crops`，程序测试通过但明确输出 `smith missing loss rows=["减少 388  生命上限"]`。没有改善独立样本，故撤下实验代码，保留未知。下一次用另一组原生小分辨率的完整双卡验证，留出集不参与调参。
 
@@ -167,11 +167,11 @@ cargo test --release --offline --locked -j1 --manifest-path overlay_native/Cargo
 
 扫描器运行 `affix::fade_replay::replace_a_running_read_with_a_complete_pair`，交错顺序 ABBA、BAAB、BAAB、ABBA、ABBA、BAAB。A 的构建含独立的赫拉迪姆手套标题验证，本组胸甲和头盔双卡均不触发该分支。B 从 6182068 仅改变 `native_ocr.rs`。从第一张可读图进入扫描器计到两侧返回正确行，包含确认、调度和匹配，未计游戏淡入、抓帧、绘制和实际显示。稳定双卡首次 8 对时 P95 从 267.430 升至 282.059 ms，冻结代码再做 16 对，合计 24 对最大值仍为 267.430 / 282.059。已装侧平均识别时间由 82.671 降至 72.018 ms，焦点就绪 P50 由 128.517 升至 132.890 ms。快速换物时双方均取消 72/72 份陈旧任务，没有旧结果落到新卡上，超过 300 ms 的双卡由 1 对降至 0 对。扫描器进程平均总 CPU 时间由 6259.115 降至 6149.740 ms。
 
-隔离副本 B 的 release 常规测试 220 通过、56 忽略。装备、原生 OCR、装备回放和 F8 布局含专项 93 项通过。02 调参和留出合计 9/9 正侧、3/3 错槽负侧，未新增误亮、漏行和超时。用 `node scripts/check-equipment-footer.cjs` 复算[交错记录](../overlay_native/tests/equipment-08-footer.jsonl)内的耗时、样本数和每版内重复读的一致性。纯识别行保留轮次、侧序号、识别和检测微秒、行数、文字及坐标摘要。扫描器行保留中断间隔、槽位、两侧就绪、两侧 OCR 毫秒与旧任务状态。
+隔离副本 B 的 release 常规测试 220 通过、56 忽略。装备、原生 OCR、装备回放和 F8 布局含专项 93 项通过。02 调参和留出合计 9/9 正侧、3/3 错槽负侧，未新增误亮、漏行和超时。用 `node test/overlay/check-equipment-footer.cjs` 复算[交错记录](../test/baselines/equipment-08-footer.jsonl)内的耗时、样本数和每版内重复读的一致性。纯识别行保留轮次、侧序号、识别和检测微秒、行数、文字及坐标摘要。扫描器行保留中断间隔、槽位、两侧就绪、两侧 OCR 毫秒与旧任务状态。
 
 ### 整排实机对照
 
-同日同一赛季野蛮人、简中键鼠背包、25BM 第 5 套、2560×1440。两个独立 release 会话，先 A（`18b61f5`）后 B（只改上述识别流程）。从空格开始，顺看首排 11 格、回看第 3 和 4 格、最后移到空格。本组未再排序。按[预先标注的整排答案](../overlay_native/tests/equipment-08-row.json)逐卡核对[原版](../overlay_native/tests/equipment-08-row-a.jsonl)与[优化版](../overlay_native/tests/equipment-08-row-b.jsonl)。两轮各 26 侧，49 行装备标记和 12 行独立符文全中，强度与槽位一致。第 5、8、10、11 格焦点侧均零行，24 侧无插孔标记，未发现漏亮、多亮、超时或换物残留。
+同日同一赛季野蛮人、简中键鼠背包、25BM 第 5 套、2560×1440。两个独立 release 会话，先 A（`18b61f5`）后 B（只改上述识别流程）。从空格开始，顺看首排 11 格、回看第 3 和 4 格、最后移到空格。本组未再排序。按[预先标注的整排答案](../test/baselines/equipment-08-row.json)逐卡核对[原版](../test/baselines/equipment-08-row-a.jsonl)与[优化版](../test/baselines/equipment-08-row-b.jsonl)。两轮各 26 侧，49 行装备标记和 12 行独立符文全中，强度与槽位一致。第 5、8、10、11 格焦点侧均零行，24 侧无插孔标记，未发现漏亮、多亮、超时或换物残留。
 
 | 动作至提交，单位 ms | A | B |
 | --- | ---: | ---: |
@@ -184,11 +184,11 @@ cargo test --release --offline --locked -j1 --manifest-path overlay_native/Cargo
 
 首次悬停的两侧单列，含预热后的首次工作，按两侧合计的 P50 / P95 分别为 395.436 / 464.968 和 400.897 / 459.643。全部已装侧从可读到提交 P50 / P95 为 250.022 / 368.426 和 235.186 / 276.600。第 6 格 B 在淡入期启动，已装提交 494.380。每版只跑一遍实机，淡入也有波动，不能把尾部的全部变化归因于跳读。离线交错回放和实机均有收益，保留该优化。所有应亮侧仍超过 300 ms，静止片段长短不一，本轮未测游戏主交换链或屏幕首次可见时间。
 
-`node scripts/check-equipment-footer.cjs` 同时校验整排事件与冷、热统计。分侧详情用 `node scripts/check-equipment-browse.cjs overlay_native/tests/equipment-08-row-b.jsonl overlay_native/tests/equipment-08-row.json` 复算，原版替换为 `-a.jsonl`。
+`node test/overlay/check-equipment-footer.cjs` 同时校验整排事件与冷、热统计。分侧详情用 `node test/overlay/check-equipment-browse.cjs test/baselines/equipment-08-row-b.jsonl test/baselines/equipment-08-row.json` 复算，原版替换为 `-a.jsonl`。
 
 ## 换格时短暂卡框消失后的取帧
 
-`node scripts/check-equipment-ghost.cjs` 可复算 `equipment-08-row-{a,b}.jsonl`。每轮 13 对、26 侧，剔除每轮第一对冷读和首尾空位。零标行仍计入工作量，仅在缺少可读时刻时不计算该段。各列独立取最近秩 P50/P95，单位毫秒。结束点是绘制提交。
+`node test/overlay/check-equipment-ghost.cjs` 可复算 `equipment-08-row-{a,b}.jsonl`。每轮 13 对、26 侧，剔除每轮第一对冷读和首尾空位。零标行仍计入工作量，仅在缺少可读时刻时不计算该段。各列独立取最近秩 P50/P95，单位毫秒。结束点是绘制提交。
 
 | 热侧 | 换格至派发 | 队列 | OCR | 结果至提交 | 换格至提交 | 可读至提交 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -205,7 +205,7 @@ cargo test --release --offline --locked -j1 --manifest-path overlay_native/Cargo
 
 ### 同排重连复测
 
-2026-12-12，赛季野蛮人重连后，相同装备顺序、同一份手工标注、25BM 第 5 套、2560×1440，两个独立 release 会话。保留 [C](../overlay_native/tests/equipment-08-row-c.jsonl)、[D](../overlay_native/tests/equipment-08-row-d.jsonl) 的全部指针分段。脚本先验首次移入，再单独核验格内轻移后确实显示的卡。原版整排检查直接运行会因多出 1、2 次指针停留失败，未改动其答案或容差。
+2026-12-12，赛季野蛮人重连后，相同装备顺序、同一份手工标注、25BM 第 5 套、2560×1440，两个独立 release 会话。保留 [C](../test/baselines/equipment-08-row-c.jsonl)、[D](../test/baselines/equipment-08-row-d.jsonl) 的全部指针分段。脚本先验首次移入，再单独核验格内轻移后确实显示的卡。原版整排检查直接运行会因多出 1、2 次指针停留失败，未改动其答案或容差。
 
 | 换格至绘制提交，单位 ms | C | D |
 | --- | ---: | ---: |
@@ -220,20 +220,20 @@ C 第 6 格 8.606 秒、D 第 7 格 25.648 秒和回看第 4 格 6.276 秒时鼠
 C 回看第 4 格，257.231 ms 派发，320.554 ms 仅剩已装侧边框，已完成 83.326 ms 的焦点识别在 339.316 ms 被取消。已装侧 462.597 ms 提交，焦点重读后 866.671 ms 才提交。需独立验证卡框单侧消失时的身份与正文。两轮日志中所有 130 ms 以内的卡框均未进入新候选，不能据此证明新恢复逻辑触发或量化其收益。未测游戏帧时间和整机负载。
 ### 恢复事件实机复核
 
-同日、同角色与方案，新建独立 release 会话，从空格到首排第 3、4、3、4 格，移回空格。[E 逐侧事件](../overlay_native/tests/equipment-08-row-e.jsonl)由 `node scripts/check-equipment-ghost.cjs` 复用整排标注核对。初次头盔 472.382 / 573.203 ms，热侧 6 次 P50 / P95 为 404.772 / 467.265 ms。8 侧均超 300 ms，22 行装备与 12 行符文位置相符，无重复、漏侧或超时，移出已撤销。
+同日、同角色与方案，新建独立 release 会话，从空格到首排第 3、4、3、4 格，移回空格。[E 逐侧事件](../test/baselines/equipment-08-row-e.jsonl)由 `node test/overlay/check-equipment-ghost.cjs` 复用整排标注核对。初次头盔 472.382 / 573.203 ms，热侧 6 次 P50 / P95 为 404.772 / 467.265 ms。8 侧均超 300 ms，22 行装备与 12 行符文位置相符，无重复、漏侧或超时，移出已撤销。
 
 末次从头盔切胸甲，63.133 ms 短暂出现 x=1290 边框，随后两次均未找到卡，记录到一次 `hover_recovered`。主循环计时 117.885 ms，对应识别器当帧采样 121.591 ms，两个计时点相差抓屏阶段。184.232 ms 新边框出现，222.169 ms 成双，253.217 ms 的帧派发焦点，双侧分别在 391.487 / 454.243 ms 提交。另三次移入与两次空格均无恢复。证实分支实机触发，单个事件不能证明平均延迟改善。
 
 ### 08 回看胸甲时误把已装卡判成焦点卡
 
-`node scripts/check-equipment-chest.cjs` 复核 `equipment-08-row-c.jsonl`。25BM 第 5 套，鼠标回看首排第 4 格。焦点第 27 次扫描在 257.231 毫秒派发。249.981 毫秒时焦点和已装卡的左缘为 1353、806。320.554 毫秒只余左缘 810 的一个框，被当成新焦点，已派发的焦点任务在 339.316 毫秒取消，已花 83.326 毫秒做 OCR。393.887 毫秒再现双卡，已装侧 462.597 毫秒提交。焦点侧直到 866.671 毫秒才提交，两行中心落在 523、587.5 像素。两侧可读时刻均为 218.617 毫秒，回放日志只能证明标题和首行的边缘信号，不能证明每一行始终不变。
+`node test/overlay/check-equipment-chest.cjs` 复核 `equipment-08-row-c.jsonl`。25BM 第 5 套，鼠标回看首排第 4 格。焦点第 27 次扫描在 257.231 毫秒派发。249.981 毫秒时焦点和已装卡的左缘为 1353、806。320.554 毫秒只余左缘 810 的一个框，被当成新焦点，已派发的焦点任务在 339.316 毫秒取消，已花 83.326 毫秒做 OCR。393.887 毫秒再现双卡，已装侧 462.597 毫秒提交。焦点侧直到 866.671 毫秒才提交，两行中心落在 523、587.5 像素。两侧可读时刻均为 218.617 毫秒，回放日志只能证明标题和首行的边缘信号，不能证明每一行始终不变。
 
 修正只针对焦点首读在途、已装卡也在确认、仅剩一个框的装备页。需要单框与已装位置相符，与焦点错开，并核实两张卡原位置的正文。仍累计一次焦点缺框。回包必须属于当前物品，标题和至少一条独立命中行都有文字证据，全部文本特征须在原位置匹配。检测到第二次连续缺框仍取消，关页或换物照常清理。正常双卡、已缓存卡和静止时不新增扫描。
 
 用 `chest-leg.png` 和第 27 次扫描的卡框时序联合回放。首次缺框后，正式 OCR 识别出 25BM 第 5 套两个目标，对应行中心均与上面实机结果一致。遮掉标题或任一行、换稀有胸甲、换空背包、关页和重复缺框均拒绝旧结果。调试版单线程 71 项通过，未用调试耗时估计实机性能。原始缺框时的每帧像素没有保存，实机复测仍需验证不会再取消首读或产生额外高亮。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- affix::tests:: affix::fade_replay:: capture::tests:: scene::tests:: --include-ignored --test-threads=1
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- affix::tests:: affix::fade_replay:: capture::tests:: scene::tests:: --include-ignored --test-threads=1
 ```
 
 ### 双卡的绘制区域与实机复测
@@ -251,9 +251,9 @@ E 轮 25BM 第 5 套两次回看头盔和胸甲，共四对。实机完整 `draw
 
 间隔组中，焦点 P50/P95 从 11.574/17.418 变为 6.152/17.220，已装从 12.383/27.021 变为 5.106/15.011。最长单帧出现在 B 版已装侧，未承诺每帧提速。两轮各用洗色、描边两种样式覆盖清页、F8、模拟低位标记、切回短帧等共 40 次，合计 80/80 张完整位图逐字节相同。另试过强制软件目标，合成示例两帧有 2141 字节差异，未采用。离屏测量不含真实窗口提交、WGC 与 OCR，仍需实机核查切页、关页、窗口移动、缩放和最终时延。
 
-`node scripts/check-equipment-dc.cjs` 按 `overlay_native/tests/equipment-08-draw.json` 复算。
+`node test/overlay/check-equipment-dc.cjs` 按 `test/baselines/equipment-08-draw.json` 复算。
 
-16:59–17:00，赛季独狼野蛮人，仍为原分辨率、25BM 第 5 套，独立 release。按 E 顺序空位→头盔→胸甲→头盔→胸甲，末件再开关一次 F8，移回空位。复算脚本同时核对 [E](../overlay_native/tests/equipment-08-row-e.jsonl)、[F](../overlay_native/tests/equipment-08-row-f.jsonl) 的固定标注。两轮各 8 侧、22 装备行、12 符文行，没有漏侧、多行或超时。
+16:59–17:00，赛季独狼野蛮人，仍为原分辨率、25BM 第 5 套，独立 release。按 E 顺序空位→头盔→胸甲→头盔→胸甲，末件再开关一次 F8，移回空位。复算脚本同时核对 [E](../test/baselines/equipment-08-row-e.jsonl)、[F](../test/baselines/equipment-08-row-f.jsonl) 的固定标注。两轮各 8 侧、22 装备行、12 符文行，没有漏侧、多行或超时。
 
 | 实机指标，毫秒 | E 原绘制 | F 缩小绘制区域 |
 | --- | ---: | ---: |
@@ -281,13 +281,13 @@ F 末次胸甲两侧在 400.952 / 464.206 ms 提交，没有取消。详情实�
 
 实机 E 的三次热焦点在 222.155–231.578 毫秒可读。按每次原来的提交耗时扣掉已测 OCR 及队列时长后，距 300 毫秒只余 15.284、21.436 和 22.346 毫秒。三次已装侧派发均晚于 331 毫秒。这里只做其他环节耗时固定时的预算估算。双侧离线 OCR 为两次顺序执行的时间和，未计游戏淡入、抓屏、队列、绘制和真实显示。
 
-在仓库执行 `node scripts/check-equipment-ocr-core.cjs`，复算 `equipment-08-ocr-confirm.jsonl`、`equipment-08-ocr-solo.jsonl` 和现有 `equipment-08-row-e.jsonl`。记录中 i 按上文图片次序，先焦点后已装，r 为从 0 起的遍次，parts 依次为检测采样、检测模型、区域提取、识别采样、识别模型和 CTC 解码，hash 为完整文本及行框序列的对照摘要。
+在仓库执行 `node test/overlay/check-equipment-ocr-core.cjs`，复算 `equipment-08-ocr-confirm.jsonl`、`equipment-08-ocr-solo.jsonl` 和现有 `equipment-08-row-e.jsonl`。记录中 i 按上文图片次序，先焦点后已装，r 为从 0 起的遍次，parts 依次为检测采样、检测模型、区域提取、识别采样、识别模型和 CTC 解码，hash 为完整文本及行框序列的对照摘要。
 
 ### 已装侧派发等待复算
 
-2026-12-12，`7f6725e`。在 [A](../overlay_native/tests/equipment-08-row-a.jsonl) 至 [E](../overlay_native/tests/equipment-08-row-e.jsonl) 的实机历史日志内，以同一次悬停中相邻派发的焦点、已装为一对。要求两侧有效代次、应用结果并提交，包含零行侧。C 的第 27 次扫描已取消，第 28 次已装和第 29 次重读不充作顺利衔接的样本。离线复算，不重跑游戏，不使用 02 留出集。
+2026-12-12，`7f6725e`。在 [A](../test/baselines/equipment-08-row-a.jsonl) 至 [E](../test/baselines/equipment-08-row-e.jsonl) 的实机历史日志内，以同一次悬停中相邻派发的焦点、已装为一对。要求两侧有效代次、应用结果并提交，包含零行侧。C 的第 27 次扫描已取消，第 28 次已装和第 29 次重读不充作顺利衔接的样本。离线复算，不重跑游戏，不使用 02 留出集。
 
-[采样节奏](../overlay_native/src/capture.rs)在焦点可识别后结束本次悬停的连续取帧。[装备扫描器](../overlay_native/src/affix.rs)只在后续新帧中放入已确认、未尝试过的已装侧。队列中的已装侧和焦点共用一个 OCR 工作线程。A–E 的 55 对已装派发时刻 P50 为 332.427 毫秒，距焦点派发 P50 为 71.647 毫秒。52 对在焦点识别结束前就已入队。已装排队 P50 为 27.237 毫秒，焦点完成至已装真正开始识别的间隔 P50 为 0.013 毫秒，P95 为 1.879 毫秒。
+[采样节奏](../src/overlay/src/capture.rs)在焦点可识别后结束本次悬停的连续取帧。[装备扫描器](../src/overlay/src/affix.rs)只在后续新帧中放入已确认、未尝试过的已装侧。队列中的已装侧和焦点共用一个 OCR 工作线程。A–E 的 55 对已装派发时刻 P50 为 332.427 毫秒，距焦点派发 P50 为 71.647 毫秒。52 对在焦点识别结束前就已入队。已装排队 P50 为 27.237 毫秒，焦点完成至已装真正开始识别的间隔 P50 为 0.013 毫秒，P95 为 1.879 毫秒。
 
 从已装的 `ready_ms` 减去 `match_ms`、`ocr_ms` 和 `startup_ms` 得工作线程开始时刻，再减 `queue_ms` 得真正入队时刻。与焦点 `ready_ms` 比较，仅取晚于焦点完成的正时间差。主循环在派发结束后才写入 `hover_ms`，不能直接据此计算工作线程空闲时间。六项记录各保留三位小数，差值不超过 0.004 毫秒视同无间隙。该时间差仍可包含回包记录的开销。
 
@@ -299,7 +299,7 @@ F 末次胸甲两侧在 400.952 / 464.206 ms 提交，没有取消。详情实�
 
 单位为毫秒。B 第 20 次、C 第 12 次、D 第 20 次分别晚入队 6.606、2.599、1.818 毫秒。假设其余开销不变，全部消除后已装侧仍有 55/55 超过 300 毫秒。E 三对热已装入队时焦点仍需 48.432、25.462、38.036 毫秒才能完成，四对均无晚入队。永恒连枷另两对及双卡效果复核一对也无晚入队。
 
-单列的 C 第 27 次取消至第 28 次入队间隔 56.894 毫秒，期间曾只剩单个卡框。此时应优先验证原焦点和已装的归属及文字证据，详见上文缺框修正。旧日志无法证明焦点派发时的已装正文已经稳定。改用同帧入队会缺少后续新帧的独立核验，还可能使已装裁图过早。为此增加抓屏也没有足够的预期收益。保留现有调度。复算命令为 `node scripts/check-equipment-queue.cjs`。
+单列的 C 第 27 次取消至第 28 次入队间隔 56.894 毫秒，期间曾只剩单个卡框。此时应优先验证原焦点和已装的归属及文字证据，详见上文缺框修正。旧日志无法证明焦点派发时的已装正文已经稳定。改用同帧入队会缺少后续新帧的独立核验，还可能使已装裁图过早。为此增加抓屏也没有足够的预期收益。保留现有调度。复算命令为 `node test/overlay/check-equipment-queue.cjs`。
 
 另用 F 轮四对复核，四对均无晚入队，已装派发 P50 334.513 ms，已装排队 P50 41.582 ms，衔接 P50 0.012 ms。
 
@@ -322,4 +322,4 @@ release 等效优化的独立回放，单进程单模型所有者，读取真实
 
 第一组的 36 组逐卡对照中，候选的识别模型执行时间均降低，35 组 OCR 总耗时降低。第二组只在六张已装卡中稳定获益，合计 P95 增加 11.930 毫秒。较早的分进程测试尚未加红绿保护，整批均值反而从 81.596 增至 88.530 毫秒，同轮未改的检测阶段和进程 CPU 有明显波动。后台负载未隔离，CPU 计时粒度约 15.625 毫秒，均值仅供参考。所有数字均不含游戏淡入、抓屏、排队和绘制。没有双卡触发这一规则，不能推断整排 300 毫秒达标率提高。
 
-仓库根目录用 `node scripts/check-equipment-commands.cjs` 核对输入、控制行、顺序、计数和分位数。全量 P95 没有稳定改善，暂不采用。独立实验只保留脱敏计时、摘要和复算脚本。
+仓库根目录用 `node test/overlay/check-equipment-commands.cjs` 核对输入、控制行、顺序、计数和分位数。全量 P95 没有稳定改善，暂不采用。独立实验只保留脱敏计时、摘要和复算脚本。

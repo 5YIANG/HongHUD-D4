@@ -41,11 +41,11 @@
 在仓库根目录按改动范围运行以下检查。桌面更新测试还需要 PowerShell 7 和 Windows PowerShell。
 
 ```powershell
-$tests = Get-ChildItem desktop_native/tests/*.test.cjs,scripts/*.test.cjs
+$tests = Get-ChildItem test -Recurse -File -Filter '*.test.cjs'
 node --test $tests.FullName
-cargo test --locked --manifest-path desktop_native/Cargo.toml
-cargo check --locked --tests --manifest-path overlay_native/Cargo.toml
-cargo test --locked --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- matcher::tests
+cargo test --locked --manifest-path src/desktop/Cargo.toml
+cargo check --locked --tests --manifest-path src/overlay/Cargo.toml
+cargo test --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- matcher::tests
 ```
 
 涉及识别时，请补充能复现问题的样本或测试，说明分辨率、缩放、窗口模式和预期高亮位置。截图仅保留必要区域，遮盖角色名、聊天和账号信息。请勿提交完整诊断日志、用户配置、密钥、安装包或构建目录。无法运行的测试请注明原因。

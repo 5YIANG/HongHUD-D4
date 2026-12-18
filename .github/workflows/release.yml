@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -36,21 +36,22 @@ jobs:
           if ($v -cnotmatch '\Av[0-9][A-Za-z0-9._+-]*\z') { throw 'Expected a version such as v0.0.2.' }
           "version=$v" >> $env:GITHUB_OUTPUT
 
-      - name: Setup MSVC developer environment (for rc.exe)
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Locate x64 Windows SDK tools
+        shell: pwsh
+        run: ./scripts/build/Set-WindowsSdkPath.ps1
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Cache Rust builds (desktop_native)
+      - name: Cache Rust builds (src/desktop)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: desktop_native
+          workspaces: src/desktop
 
-      - name: Cache Rust builds (overlay_native)
+      - name: Cache Rust builds (src/overlay)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: overlay_native
+          workspaces: src/overlay
 
       - name: Build lightweight Windows x64 package
         shell: pwsh
@@ -59,31 +60,31 @@ jobs:
           HONGHUD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: |
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:VERSION -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and !$env:HONGHUD_UPDATE_PUBLIC_KEY) { throw 'Missing UPDATE_PUBLIC_KEY' }
-          ./scripts/Build-HongHUD.ps1 -Version $env:VERSION
+          ./scripts/build/Build-HongHUD.ps1 -Version $env:VERSION
 
       - name: Test desktop settings and updater
         shell: pwsh
         run: |
-          node --test desktop_native/tests/update.test.cjs desktop_native/tests/diagnostics.test.cjs
+          node --test test/desktop/update.test.cjs test/desktop/diagnostics.test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path desktop_native/Cargo.toml
+          cargo test --locked --manifest-path src/desktop/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File desktop_native/tests/update-restart.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File test/desktop/update-restart.ps1
 
       - name: Verify equipment screenshots with the packaged OCR runtime
         shell: pwsh
         run: |
           $stage = Get-Content -LiteralPath dist/last-build.txt
-          $messages = cargo test --locked --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay --no-run --message-format=json
+          $messages = cargo test --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay --no-run --message-format=json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $testExe = $messages | ForEach-Object { $_ | ConvertFrom-Json } |
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable } |
             Select-Object -ExpandProperty executable -Last 1
           if (!$testExe -or !(Test-Path -LiteralPath $testExe -PathType Leaf)) { throw 'Missing overlay test executable' }
           Copy-Item "$stage/bin/onnxruntime*.dll" (Split-Path -Parent $testExe)
-          cargo test --locked --manifest-path overlay_native/Cargo.toml
+          cargo test --locked --manifest-path src/overlay/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path overlay_native/Cargo.toml both_25cq_screens_highlight_matching_affixes -- --ignored
+          cargo test --locked --manifest-path src/overlay/Cargo.toml both_25cq_screens_highlight_matching_affixes -- --ignored
 
       - name: Upload Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -106,7 +107,7 @@ jobs:
         with:
           name: unsigned-windows-x64
           path: dist
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           clean: false
           persist-credentials: false
@@ -126,9 +127,9 @@ jobs:
           VERSION: ${{ github.ref_name }}
           UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
           HONGHUD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
-        run: ./source/scripts/Sign-UpdateManifest.ps1 -Zip "dist/HongHUD-D4-$env:VERSION-test-windows-x64.zip" -Version $env:VERSION -OutputFile dist/latest.json
+        run: ./source/scripts/release/Sign-UpdateManifest.ps1 -Zip "dist/HongHUD-D4-$env:VERSION-test-windows-x64.zip" -Version $env:VERSION -OutputFile dist/latest.json
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           name: "HongHUD-D4 ${{ github.ref_name }} (Windows x64)"
           fail_on_unmatched_files: true

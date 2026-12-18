@@ -5,10 +5,10 @@
 ## 环境与事件
 
 - i7-14650HX，24 逻辑处理器，RTX 5060 Ti 16311 MiB，617.42。游戏 3.3.0.74415 简中，城镇铁匠分解页，鼠标，背包已打开。LocalPrefs 的 WindowMode 1、2560×1440、RefreshRate 60、Vsync 1、前后台上限 240/20、QualityPreset 8、渲染比例 1。设置值不证明实际 FPS。正式 release 优化、打包 ORT、WGC、诊断开启。两次分别启动独立引擎，主机未隔离后台构建负载，波动含竞争。
-- [实机逐侧记录](../overlay_native/tests/equipment-live-runs.jsonl)使用[25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5)，修订 1797043679434。将 01 原版导入结果、零基索引 4、独立会话和 6 个 hub 图交给 `HongHUD-Overlay.exe --desktop <session>`，设置 D4_AFFIX_TRACE 与 D4_PERF_LOG 各指向新的 JSONL。每轮首屏两侧均列冷，其后热。没有更换、分解、移动或排序物品。
-- 以有效区域内鼠标偏移超过 5 个物理像素的**首次观测**为零点，非硬件输入时间。依次悬停第一排第 5、1、4 格，每次保持至少 1200 ms，最后移到空格。坐标和行真值固定在[复算脚本](../scripts/check-equipment-baseline.cjs)。按 OCR 裁片横坐标确认侧别，中心 y 容差 8 px。首轮左侧基准始终是已装胸甲的怒气回复、全抗，右侧稀有胸甲应为零行，长文传奇应为生命上限，另一传奇应为生命上限、怒气回复。两轮均肉眼核对 2+0、2+1、2+2，右卡红色损失行不亮，空格无残留。采样约 800 ms 后查看，未逐帧量化瞬时闪烁或撤销耗时。
+- [实机逐侧记录](../test/baselines/equipment-live-runs.jsonl)使用[25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5)，修订 1797043679434。将 01 原版导入结果、零基索引 4、独立会话和 6 个 hub 图交给 `HongHUD-Overlay.exe --desktop <session>`，设置 D4_AFFIX_TRACE 与 D4_PERF_LOG 各指向新的 JSONL。每轮首屏两侧均列冷，其后热。没有更换、分解、移动或排序物品。
+- 以有效区域内鼠标偏移超过 5 个物理像素的**首次观测**为零点，非硬件输入时间。依次悬停第一排第 5、1、4 格，每次保持至少 1200 ms，最后移到空格。坐标和行真值固定在[复算脚本](../test/overlay/check-equipment-baseline.cjs)。按 OCR 裁片横坐标确认侧别，中心 y 容差 8 px。首轮左侧基准始终是已装胸甲的怒气回复、全抗，右侧稀有胸甲应为零行，长文传奇应为生命上限，另一传奇应为生命上限、怒气回复。两轮均肉眼核对 2+0、2+1、2+2，右卡红色损失行不亮，空格无残留。采样约 800 ms 后查看，未逐帧量化瞬时闪烁或撤销耗时。
 - 每侧首次进入定位框记 locate。首个可读帧 readable 是用最终标题和首行信号相对增益 ≥0.85 回溯的估计，零行无此值。frame 为送识别的采样，dispatch 为确认后观察到送出，含拷贝及当轮跟踪开销。queue 为工作线程等待，init、ocr、match、delivery、draw 分列。submit 是 render 成功返回，age 为 submit 减 frame。显示器实际发光时间未测。只有当前代次、已应用的 scan_done 和实际绘制才关联，按完成编号关联，不借用刚派发的另一侧编号。无命中同样留记录。采集仅在开启诊断时运行。
-- [离线标注](../overlay_native/tests/equipment-baseline.json)与[两轮逐侧结果](../overlay_native/tests/equipment-baseline-runs.jsonl)各含 4 个调参用例和 4 个保留用例。调参集仅 25Cq 两图，包括威能目标更新与错槽；保留集仅铁匠、手柄背包和手柄仓库，禁止据该集调参。角色标注按悬停、已装排列，仓库方向相反。固定图像原尺寸，单件目标和内置回退词表。每组重启进程，每屏清除追踪，30 ms 输入一张静态可读帧，约 2 ms 轮询，1200 ms 窗口，计到 AffixScanner 给出全部正确行。无淡入、真实手柄焦点、抓屏或高亮提交。
+- [离线标注](../test/baselines/equipment-baseline.json)与[两轮逐侧结果](../test/baselines/equipment-baseline-runs.jsonl)各含 4 个调参用例和 4 个保留用例。调参集仅 25Cq 两图，包括威能目标更新与错槽；保留集仅铁匠、手柄背包和手柄仓库，禁止据该集调参。角色标注按悬停、已装排列，仓库方向相反。固定图像原尺寸，单件目标和内置回退词表。每组重启进程，每屏清除追踪，30 ms 输入一张静态可读帧，约 2 ms 轮询，1200 ms 窗口，计到 AffixScanner 给出全部正确行。无淡入、真实手柄焦点、抓屏或高亮提交。
 - 一次动作中每个应亮侧算一次，应亮行另计。1200 ms 内无有效判定计超时，已判无目标却应亮计漏亮。负例须明确给出 NoTarget 或读到零条目标行，不能以超时代替。只对成功侧按升序第 ceil(p×n) 项报分位，超过 300 ms 的比例分母包含失败侧。统计不相加不同阶段的分位。
 
 ## 结果与预算
@@ -26,7 +26,7 @@
 
 实机每轮 6 侧 9 行，5 侧应亮，另 1 侧明读零行，未观察到误亮。第一轮最慢为首件左侧。首次初始化用时 152.415 和 99.706 ms。8 个热侧合并，定位 P50/P95 为 165.882/195.183 ms，可读估计 192.608/194.417，派发 260.709/423.266，队列 0.031/0.076，识别 78.674/124.649，匹配 0.192/0.335，结果交付 2.847/9.827，绘制 17.282/25.916，结果年龄 110.625/154.375。每侧一次派发，至多一个在途。队列短是因为第二侧在派发前等待，不能据此认为双卡没有排队代价。
 
-回放每轮 12 侧，3 个错槽负例均确认，27 目标行命中 22，误亮和可观测闪烁均 0。两次 [pad-stash](../overlay_native/tests/fixtures/controller-stash.jpg) 左 y77、右 y77/200/214/228 同时漏亮，结果均为 NoTarget，列入 08。最慢成功侧为第二轮手柄背包已装侧。
+回放每轮 12 侧，3 个错槽负例均确认，27 目标行命中 22，误亮和可观测闪烁均 0。两次 [pad-stash](../test/fixtures/controller-stash.jpg) 左 y77、右 y77/200/214/228 同时漏亮，结果均为 NoTarget，列入 08。最慢成功侧为第二轮手柄背包已装侧。
 
 | 铁匠空悬停，约 10 s × 17 个采样间隔 | 游戏 CPU 均值 | 悬浮层 CPU 均值 | 整卡 GPU 均值 | 整卡显存峰值 MiB |
 | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ CPU 来自进程 CPU 秒差 / 墙钟秒差 / 24，GPU 与显存来自 nvidia-smi
 
 第二次预留 35 秒恢复前台，目视确认为城镇角色背包，无悬停卡片。第 7、8 组各按关、开执行，切换后至少等 3 秒，每窗取起点后完整 10 秒。开时两次均为 waiting_equipment。2394 个游戏提交间隔无丢弃。相邻开关差按开启减关闭，第 7 组 P95 / P99 增加 0.3985 / 0.1361 ms，第 8 组增加 0.6609 / 1.1956 ms。两轮间 P95 极差关 0.0267、开 0.2357 ms，P99 极差关 0.0050、开 1.0645 ms。整卡显存峰值增加 33、80 MiB。暂定开关差 P95 超过 1 ms 或 P99 超过 2 ms 需复查。此处只覆盖静止装备页，不能外推到 OCR 满载、战斗或不同显示设置，06、15 仍需单测。
 
-[逐帧间隔和负载样本](../overlay_native/tests/equipment-present.json)保留 QPC 差值、零基丢弃序号和各窗口 7 或 17–18 次负载采样，字段依次为游戏和悬浮层 CPU 百分比、整卡 GPU 百分比、显存 MiB。运行 [node scripts/check-present-baseline.cjs](../scripts/check-present-baseline.cjs) 复算，追加本地临时目录参数可从两份原件提取。第 5 组的短样本仅供排查录制问题，不并入复测。
+[逐帧间隔和负载样本](../test/baselines/equipment-present.json)保留 QPC 差值、零基丢弃序号和各窗口 7 或 17–18 次负载采样，字段依次为游戏和悬浮层 CPU 百分比、整卡 GPU 百分比、显存 MiB。运行 [node test/overlay/check-present-baseline.cjs](../test/overlay/check-present-baseline.cjs) 复算，追加本地临时目录参数可从两份原件提取。第 5 组的短样本仅供排查录制问题，不并入复测。
 
 ### 回归判据
 
@@ -62,12 +62,12 @@ CPU 来自进程 CPU 秒差 / 墙钟秒差 / 24，GPU 与显存来自 nvidia-smi
 
 ## 复跑
 
-`node scripts/check-equipment-baseline.cjs` 复算已提交证据。传入两份实机 trace 路径可输出脱敏 JSONL。保留测量原件于本机临时目录 `%TEMP%\honghud-baseline-02-20261212`（可能清理），只提交派生事件。在 Rust GNU 构建环境将打包的 onnxruntime.dll 与 onnxruntime_providers_shared.dll 放在 release 测试程序旁，按下列顺序执行。BASELINE 行为 JSON，逐行加 run 编号后与证据按用例与侧别比对。手动回放用例输出结果，进程退出成功只说明测量完成。
+`node test/overlay/check-equipment-baseline.cjs` 复算已提交证据。传入两份实机 trace 路径可输出脱敏 JSONL。保留测量原件于本机临时目录 `%TEMP%\honghud-baseline-02-20261212`（可能清理），只提交派生事件。在 Rust GNU 构建环境将打包的 onnxruntime.dll 与 onnxruntime_providers_shared.dll 放在 release 测试程序旁，按下列顺序执行。BASELINE 行为 JSON，逐行加 run 编号后与证据按用例与侧别比对。手动回放用例输出结果，进程退出成功只说明测量完成。
 
 ```powershell
 foreach ($round in 1,2) {
     foreach ($split in 'tune','holdout') {
-        cargo test --offline --locked --release --manifest-path overlay_native/Cargo.toml "equipment_replay::baseline::$split" -- --exact --ignored --nocapture
+        cargo test --offline --locked --release --manifest-path src/overlay/Cargo.toml "equipment_replay::baseline::$split" -- --exact --ignored --nocapture
     }
 }
 ```

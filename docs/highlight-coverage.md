@@ -8,9 +8,9 @@
 
 ## 采集范围
 
-从[公开列表](https://www.d2core.com/d4/builds)选取开荒、过渡、速刷、冲层和缺项样本，优先复核 [25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5) 和 [25Cq](https://www.d2core.com/d4/planner?bd=25Cq)。直接下载首个链接仅得 HTTP 404 的应用壳，Chromium 匿名运行页面后两者均公开。10 份均读到 `is_public=true`、`deleted=false`，逐份切换总览、技能、巅峰、雇佣兵、战争计划、过滤器六个标签。标签存在不保证有内容，例如空过滤器仍可能显示上一页内容。逐一遍历各份公开 `data.variants`，对每份运行[原版导入器](../desktop_native/src/read_build.js)，逐变体比对返回值和[会话结构](../overlay_native/src/build_data.rs)。没有逐变体逐控件实机验收。
+从[公开列表](https://www.d2core.com/d4/builds)选取开荒、过渡、速刷、冲层和缺项样本，优先复核 [25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5) 和 [25Cq](https://www.d2core.com/d4/planner?bd=25Cq)。直接下载首个链接仅得 HTTP 404 的应用壳，Chromium 匿名运行页面后两者均公开。10 份均读到 `is_public=true`、`deleted=false`，逐份切换总览、技能、巅峰、雇佣兵、战争计划、过滤器六个标签。标签存在不保证有内容，例如空过滤器仍可能显示上一页内容。逐一遍历各份公开 `data.variants`，对每份运行[原版导入器](../src/desktop/web/read_build.js)，逐变体比对返回值和[会话结构](../src/shared/build_data/mod.rs)。没有逐变体逐控件实机验收。
 
-全批目录基址为 [74415](https://cloudstorage.d2core.com/data/d4/74415/skilltree_zhCN.json?env=prod&v=2026120301)，文件名为目录名加 `_zhCN.json?env=prod&v=2026120301`。核对 skilltree、skills、paragon、affix、aspect、uniqueItem、gem、rune、talisman、expertise、mercenary、warplan、crafting、heart、horadricPower。目录定义只用于释义，不当作作者选择。基点导入器仅使用前四类和[本地槽位与图标](../desktop_native/src/catalog.json)，还会按需用不带查询串的地址另取 affix 和 paragon。页面的 affix 是数组，巅峰目录实际也以 URL 为键。没有证据表明将来两个地址总返回同一修订。
+全批目录基址为 [74415](https://cloudstorage.d2core.com/data/d4/74415/skilltree_zhCN.json?env=prod&v=2026120301)，文件名为目录名加 `_zhCN.json?env=prod&v=2026120301`。核对 skilltree、skills、paragon、affix、aspect、uniqueItem、gem、rune、talisman、expertise、mercenary、warplan、crafting、heart、horadricPower。目录定义只用于释义，不当作作者选择。基点导入器仅使用前四类和[本地槽位与图标](../src/shared/catalog.json)，还会按需用不带查询串的地址另取 affix 和 paragon。页面的 affix 是数组，巅峰目录实际也以 URL 为键。没有证据表明将来两个地址总返回同一修订。
 
 `var` 从 1 开始，对应 `variants[var-1]`。未见独立变体 ID。修订列为 `_updateTime` 原值，26c7 缺该字段，改列变体数组 JSON 的 SHA-256 前 16 位。〔无名〕表示源缺名。页面显示 S16 泰瑞尔之谋，渠道照录，不把 ptr 推断成玩家所在服务器。网页「灵巫」对应会话「魂灵师」。
 
@@ -184,45 +184,45 @@
 | A0 | 游戏外 · 网页 | 查作者或说明 | 不可观察 · 无游戏对象 | 仅网页 | 无可见对象 |
 | A1 | 选择角色 · 职业 | 切换角色 | 仅候选 · 职业与当前方案 | scene.rs 源码，缺切号帧 | 部分支持 |
 | G1 | 地面 · 掉落名 | 拾取前查看 | 仅候选 · 名称 | 缺图 | 待取样 |
-| G1 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../overlay_native/tests/fixtures/25cq-helm.png) | 部分支持 |
-| G2 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../overlay_native/tests/fixtures/25cq-helm.png) | 待开发 |
-| G3 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../overlay_native/tests/fixtures/25cq-helm.png) | 部分支持 |
-| G4 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../overlay_native/tests/fixtures/25cq-helm.png) | 部分支持 |
-| G5 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../overlay_native/tests/fixtures/25cq-helm.png) | 待开发 |
-| R1 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../overlay_native/tests/fixtures/25cq-helm.png) | 待开发 |
-| G1 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../overlay_native/tests/fixtures/controller-inventory.jpg) | 部分支持 |
-| G2 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../overlay_native/tests/fixtures/controller-inventory.jpg) | 待开发 |
-| G3 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../overlay_native/tests/fixtures/controller-inventory.jpg) | 部分支持 |
-| G4 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../overlay_native/tests/fixtures/controller-inventory.jpg) | 待开发 |
-| G5 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../overlay_native/tests/fixtures/controller-inventory.jpg) | 待开发 |
-| R1 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../overlay_native/tests/fixtures/controller-inventory.jpg) | 待开发 |
-| G1 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../overlay_native/tests/fixtures/controller-stash.jpg) | 部分支持 |
-| G2 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../overlay_native/tests/fixtures/controller-stash.jpg) | 待开发 |
-| G3 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../overlay_native/tests/fixtures/controller-stash.jpg) | 部分支持 |
-| G4 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../overlay_native/tests/fixtures/controller-stash.jpg) | 待开发 |
-| G5 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../overlay_native/tests/fixtures/controller-stash.jpg) | 待开发 |
-| R1 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../overlay_native/tests/fixtures/controller-stash.jpg) | 待开发 |
-| G1 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../overlay_native/tests/fixtures/blacksmith-compare.jpg) | 部分支持 |
-| G2 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../overlay_native/tests/fixtures/blacksmith-compare.jpg) | 待开发 |
-| G3 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../overlay_native/tests/fixtures/blacksmith-compare.jpg) | 部分支持 |
-| G4 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../overlay_native/tests/fixtures/blacksmith-compare.jpg) | 待开发 |
-| G5 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../overlay_native/tests/fixtures/blacksmith-compare.jpg) | 待开发 |
-| R1 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../overlay_native/tests/fixtures/blacksmith-compare.jpg) | 待开发 |
+| G1 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../test/fixtures/25cq-helm.png) | 部分支持 |
+| G2 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../test/fixtures/25cq-helm.png) | 待开发 |
+| G3 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../test/fixtures/25cq-helm.png) | 部分支持 |
+| G4 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../test/fixtures/25cq-helm.png) | 部分支持 |
+| G5 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../test/fixtures/25cq-helm.png) | 待开发 |
+| R1 | 角色 · 已装备 | 悬停头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [25cq-helm.png](../test/fixtures/25cq-helm.png) | 待开发 |
+| G1 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../test/fixtures/controller-inventory.jpg) | 部分支持 |
+| G2 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../test/fixtures/controller-inventory.jpg) | 待开发 |
+| G3 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../test/fixtures/controller-inventory.jpg) | 部分支持 |
+| G4 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../test/fixtures/controller-inventory.jpg) | 待开发 |
+| G5 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../test/fixtures/controller-inventory.jpg) | 待开发 |
+| R1 | 背包 · 比较 | 手柄选头盔 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-inventory.jpg](../test/fixtures/controller-inventory.jpg) | 待开发 |
+| G1 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../test/fixtures/controller-stash.jpg) | 部分支持 |
+| G2 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../test/fixtures/controller-stash.jpg) | 待开发 |
+| G3 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../test/fixtures/controller-stash.jpg) | 部分支持 |
+| G4 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../test/fixtures/controller-stash.jpg) | 待开发 |
+| G5 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../test/fixtures/controller-stash.jpg) | 待开发 |
+| R1 | 仓库 · 比较 | 手柄选存物 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [controller-stash.jpg](../test/fixtures/controller-stash.jpg) | 待开发 |
+| G1 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../test/fixtures/blacksmith-compare.jpg) | 部分支持 |
+| G2 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../test/fixtures/blacksmith-compare.jpg) | 待开发 |
+| G3 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../test/fixtures/blacksmith-compare.jpg) | 部分支持 |
+| G4 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../test/fixtures/blacksmith-compare.jpg) | 待开发 |
+| G5 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../test/fixtures/blacksmith-compare.jpg) | 待开发 |
+| R1 | 铁匠 · 比较 | 悬停胸甲 | 需悬停或聚焦 · 卡标题、强度、属性、威能、套装或插槽，仅核可见行 | [blacksmith-compare.jpg](../test/fixtures/blacksmith-compare.jpg) | 待开发 |
 | G1 | 商店 · 待购 | 查看物品 | 需悬停 · 商品卡 | 缺图 | 待取样 |
 | G2 | 商店 · 待购 | 查看物品 | 需悬停 · 商品卡 | 缺图 | 待取样 |
 | G3 | 商店 · 待购 | 查看物品 | 需悬停 · 商品卡 | 缺图 | 待取样 |
 | G4 | 商店 · 待购 | 查看物品 | 需悬停 · 商品卡 | 缺图 | 待取样 |
 | G5 | 商店 · 待购 | 查看物品 | 需悬停 · 商品卡 | 缺图 | 待取样 |
 | R1 | 商店 · 待购 | 查看物品 | 需悬停 · 商品卡 | 缺图 | 待取样 |
-| G1 | 铁匠 · 批量分解 | 停在菜单 | 不可观察 · 只有菜单，无单件证据 | [blacksmith-salvage.png](../overlay_native/tests/fixtures/blacksmith-salvage.png) | 无可见对象 |
-| G3 | 铁匠 · 批量分解 | 停在菜单 | 不可观察 · 只有菜单，无单件证据 | [blacksmith-salvage.png](../overlay_native/tests/fixtures/blacksmith-salvage.png) | 无可见对象 |
+| G1 | 铁匠 · 批量分解 | 停在菜单 | 不可观察 · 只有菜单，无单件证据 | [blacksmith-salvage.png](../test/fixtures/blacksmith-salvage.png) | 无可见对象 |
+| G3 | 铁匠 · 批量分解 | 停在菜单 | 不可观察 · 只有菜单，无单件证据 | [blacksmith-salvage.png](../test/fixtures/blacksmith-salvage.png) | 无可见对象 |
 | G3 | 铁匠 · 回火 | 查看制作池 | 仅候选 · 配方和可出现属性 | 缺图 | 待取样 |
 | G3 | 铁匠 · 强化 | 预览强化 | 仅候选 · 预览增量和原值 | 缺图 | 待取样 |
 | G2 | 铁匠 · 强化 | 预览强化 | 仅候选 · 预览增量和原值 | 缺图 | 待取样 |
 | G3 | 秘术师 · 附魔 | 预览替换 | 仅候选 · 互斥词条及范围 | 缺图 | 待取样 |
 | G4 | 秘术师 · 威能目录 | 筛选条目 | 直接定位 · 名称和等级 | 缺图 | 待取样 |
 | G4 | 秘术师 · 铭刻 | 预览目标 | 仅候选 · 部位限制和结果 | 缺图 | 待取样 |
-| G4 | 角色 · 裤子长文 | 悬停裤子 | 需悬停 · 标题及效果段 | [25cq-pants.png](../overlay_native/tests/fixtures/25cq-pants.png) | 部分支持 |
+| G4 | 角色 · 裤子长文 | 悬停裤子 | 需悬停 · 标题及效果段 | [25cq-pants.png](../test/fixtures/25cq-pants.png) | 部分支持 |
 | G5 | 护身符 · 封印与神符 | 查看嵌入和件数 | 需悬停 · 槽、套装及激活条件 | 缺图 | 待取样 |
 | R2 | 护身符 · 封印与神符 | 查看嵌入和件数 | 需悬停 · 槽、套装及激活条件 | 缺图 | 待取样 |
 | R1 | 背包 · 分类列表 | 选择同图物品 | 需悬停 · 名称、类别及数量 | 缺图 | 待取样 |
@@ -232,13 +232,13 @@
 | R2 | 仓库 · 分类列表 | 移入列表 | 需悬停 · 名称和类型 | 缺图 | 待取样 |
 | D1 | 仓库 · 分类列表 | 移入列表 | 需悬停 · 名称和类型 | 缺图 | 待取样 |
 | R1 | 珠宝匠 · 镶嵌 | 查看孔位 | 仅候选 · 物品与兼容孔位 | 缺图 | 待取样 |
-| R1 | 角色 · 已装组合 | 聚焦头盔左卡 | 需悬停 · 触发与效果、右侧空孔 | [controller-inventory.jpg](../overlay_native/tests/fixtures/controller-inventory.jpg) | 待开发 |
-| K1 | 技能树 · 侧栏 | 定位分支 | 直接定位 · 节点图形，等级需展开 | [skill-pair-panel.webp](../overlay_native/tests/fixtures/skill-pair-panel.webp) | 部分支持 |
-| K2 | 技能树 · 侧栏 | 定位分支 | 直接定位 · 节点图形，等级需展开 | [skill-pair-panel.webp](../overlay_native/tests/fixtures/skill-pair-panel.webp) | 待开发 |
-| K1 | 技能树 · 全屏 | 缩放后复位 | 直接定位 · 节点邻域 | [skill-pair-full.webp](../overlay_native/tests/fixtures/skill-pair-full.webp) | 部分支持 |
-| K2 | 技能树 · 全屏 | 缩放后复位 | 直接定位 · 节点邻域 | [skill-pair-full.webp](../overlay_native/tests/fixtures/skill-pair-full.webp) | 待开发 |
-| K1 | 技能树 · 未学 | 查看边缘 | 仅候选 · 单个裁片 | [lunging-unlearned.png](../overlay_native/tests/fixtures/lunging-unlearned.png) | 部分支持 |
-| K3 | 战斗 · 技能栏 | 观察已装图标 | 仅候选 · 底栏局部 | [25cq-pants.png](../overlay_native/tests/fixtures/25cq-pants.png) | 待开发 |
+| R1 | 角色 · 已装组合 | 聚焦头盔左卡 | 需悬停 · 触发与效果、右侧空孔 | [controller-inventory.jpg](../test/fixtures/controller-inventory.jpg) | 待开发 |
+| K1 | 技能树 · 侧栏 | 定位分支 | 直接定位 · 节点图形，等级需展开 | [skill-pair-panel.webp](../test/fixtures/skill-pair-panel.webp) | 部分支持 |
+| K2 | 技能树 · 侧栏 | 定位分支 | 直接定位 · 节点图形，等级需展开 | [skill-pair-panel.webp](../test/fixtures/skill-pair-panel.webp) | 待开发 |
+| K1 | 技能树 · 全屏 | 缩放后复位 | 直接定位 · 节点邻域 | [skill-pair-full.webp](../test/fixtures/skill-pair-full.webp) | 部分支持 |
+| K2 | 技能树 · 全屏 | 缩放后复位 | 直接定位 · 节点邻域 | [skill-pair-full.webp](../test/fixtures/skill-pair-full.webp) | 待开发 |
+| K1 | 技能树 · 未学 | 查看边缘 | 仅候选 · 单个裁片 | [lunging-unlearned.png](../test/fixtures/lunging-unlearned.png) | 部分支持 |
+| K3 | 战斗 · 技能栏 | 观察已装图标 | 仅候选 · 底栏局部 | [25cq-pants.png](../test/fixtures/25cq-pants.png) | 待开发 |
 | K3 | 技能 · 分配 | 展开栏位 | 需悬停 · 已绑技能与武器 | 缺图 | 待取样 |
 | C1 | 技能 · 分配 | 展开栏位 | 需悬停 · 已绑技能与武器 | 缺图 | 待取样 |
 | C1 | 职业 · 野蛮人 | 查看长柄专精与逐招武器 | 需悬停 · 已选标识与锁定状态 | 缺图 | 待取样 |
@@ -257,7 +257,7 @@
 | P2 | 巅峰 · 已装盘 | 拖动缩放 | 直接定位 · 格、门、雕文槽 | 仅代码，缺图 | 部分支持 |
 | P3 | 巅峰 · 已装盘 | 拖动缩放 | 直接定位 · 格、门、雕文槽 | 仅代码，缺图 | 部分支持 |
 | P3 | 巅峰 · 雕文列表 | 查看等级 | 需悬停 · 名称和当前级 | 缺图 | 待取样 |
-| W1 | 战争计划 · 幽暗之城 | 打开活动树 | 直接定位 · 分支图、0/7 和可用点，现判 Idle | [war-plans.png](../overlay_native/tests/fixtures/war-plans.png) | 待开发 |
+| W1 | 战争计划 · 幽暗之城 | 打开活动树 | 直接定位 · 分支图、0/7 和可用点，现判 Idle | [war-plans.png](../test/fixtures/war-plans.png) | 待开发 |
 | W1 | 战争计划 · 节点 | 聚焦节点 | 需悬停 · 节点名、等级、前置 | 缺图 | 待取样 |
 | W1 | 战争计划 · 泰瑞尔的恩惠 | 打开赛季分支 | 需悬停 · 赛季节点与进度 | 缺图 | 待取样 |
 | F1 | 过滤器 · 列表 | 检查导入项 | 仅候选 · 名称与规则 | 缺图 | 待取样 |
@@ -292,18 +292,18 @@
 
 ## 复算和边界
 
-运行 `node scripts/check-highlight-coverage.cjs`。按字段键、编号与入口分别去重，检查链接、图片路径、表宽、分类、五项合计、编号三表互通和无重复。2026-12-12 通过，孤立、重复和未分类均为 0。可选联网复核使用 Node 24、playwright-core 1.58.2 和同版本 Chromium，在能解析此依赖的环境运行 `node scripts/check-highlight-coverage.cjs --live`。只读取公开页面，不写入缓存。源修订、名称、目录基址、键集合或次数漂移时需人工重采，不用新内容覆盖历史验收答案。
+运行 `node test/integration/check-highlight-coverage.cjs`。按字段键、编号与入口分别去重，检查链接、图片路径、表宽、分类、五项合计、编号三表互通和无重复。2026-12-12 通过，孤立、重复和未分类均为 0。可选联网复核使用 Node 24、playwright-core 1.58.2 和同版本 Chromium，在能解析此依赖的环境运行 `node test/integration/check-highlight-coverage.cjs --live`。只读取公开页面，不写入缓存。源修订、名称、目录基址、键集合或次数漂移时需人工重采，不用新内容覆盖历史验收答案。
 
 - 来源按配装数据对象计，`$.` 表示根，其余从样本变体起算。`variants` 容器由链接标识，`[]` 汇合所有下标，`#` 汇合槽、技能、盘、插槽、佣兵技能、活动和节点键。空容器或 null 记在所在路径，非空对象展开到叶；同一路径的空值与实值共享一行。根作者资料、发布统计、标签、视频和攻略块为不透明字段，不展开个人信息和正文。词条出现次数包括重复、零值和已删除盘的原记录。没有把页面状态、目录内部字段或数据请求外壳算入玩家配装。
-- 已支持要求整条判断有证据。能画目标但不读实际值、只识图或仅保留部分语义记部分支持。确认有对象且缺实现记待开发，入口、含义或正例未核记待取样。元数据、空配置或页面上没有单件对象记无可见对象。没有一类通过全链路验收。基点 [scene.rs](../overlay_native/src/scene.rs) 只区分选择角色、装备、技能树、巅峰、空闲与未知，分不清表中全部入口。
-- [装备回放](../overlay_native/src/equipment_replay.rs) 与[识别测试](../overlay_native/src/main.rs)按历史标签验收。基点 `node --test desktop_native/tests/read_build.test.cjs` 2 通过，`cargo test --offline --locked --release --manifest-path overlay_native/Cargo.toml` 99 通过、7 忽略。另带打包 ORT 运行 `equipment_replay::both_25cq_screens_highlight_matching_affixes -- --ignored --exact --nocapture` 通过。默认测试里的 25BM 为合成输入。
+- 已支持要求整条判断有证据。能画目标但不读实际值、只识图或仅保留部分语义记部分支持。确认有对象且缺实现记待开发，入口、含义或正例未核记待取样。元数据、空配置或页面上没有单件对象记无可见对象。没有一类通过全链路验收。基点 [scene.rs](../src/overlay/src/scene.rs) 只区分选择角色、装备、技能树、巅峰、空闲与未知，分不清表中全部入口。
+- [装备回放](../src/overlay/src/equipment_replay.rs) 与[识别测试](../src/overlay/src/main.rs)按历史标签验收。基点 `node --test test/desktop/read_build.test.cjs` 2 通过，`cargo test --offline --locked --release --manifest-path src/overlay/Cargo.toml` 99 通过、7 忽略。另带打包 ORT 运行 `equipment_replay::both_25cq_screens_highlight_matching_affixes -- --ignored --exact --nocapture` 通过。默认测试里的 25BM 为合成输入。
 
 ## 从画面反查来源
 
-1. **G1–G5、R1、R2**。[25BM/5](https://www.d2core.com/d4/planner?bd=25BM&var=5) 的 `gear.0` 为 Helm、900、`Affix_legendary_generic_117`。力量 121、护甲 1225、生命 1450、全抗 400、回火护甲 2000 只剩五个标签。按[装备样例](equipment-highlight-todo.md)分别验强度、套装、威能、组合。目录给出总护甲 100–150% 与闪避冷却代价 100%。附加键 `Talisman_SealAffix_Set_Barbarian_01_MaxFury` 指向 `Talisman_Barb_01`，条件值 2，网页显示两枚对应神符和装备加计 1。样例的 +11% 和至少一枚神符仍需实卡核验，不能把 rolls[0]=1 读成 1%。两个孔的 `Rune_Condition_CastRepeatSkill` 和 `Rune_Effect_CritBuff` 对应策尔、加尔。目录证实施放 5 技能、疲惫 3 秒、暴击 +2% 持续 5 秒上限 10% 及溢出，1 秒冷却不能证明触发次数。[手柄背包](../overlay_native/tests/fixtures/controller-inventory.jpg)仅作不同组合和右侧空孔反例，仍缺这顶头盔实卡。
-2. **G1、G3、G4**。[25Cq/4](https://www.d2core.com/d4/planner?bd=25Cq&var=4) 的 `gear.0` 路西昂之冠目标 900，[已装头盔](../overlay_native/tests/fixtures/25cq-helm.png) 为 850。历史回放命中智力、生命上限和资源消耗减免三行，生命回复是干扰。新源多出回火生命。[已装裤子](../overlay_native/tests/fixtures/25cq-pants.png) 的汹涌风暴段在旧回放命中，当前 `gear.3` 为法师领主，不能沿用段落答案。[铁匠](../overlay_native/tests/fixtures/blacksmith-compare.jpg)左已装右悬停，损失行不算右卡属性。[仓库](../overlay_native/tests/fixtures/controller-stash.jpg)左存物右已装，不能写死方向。批量菜单不提供可分解意见。
-3. **K1、K2、P1**。25BM/5 突刺打击主节点 487 目标 1/15，同名分支 653、655、417。对照[技能侧栏](../overlay_native/tests/fixtures/skill-pair-panel.webp)和[全屏](../overlay_native/tests/fixtures/skill-pair-full.webp)检查定位，图中不能证明人物实点。仓库 `data/build_25BM.json` 仅五套，开荒旋风排第 1，本机历史缓存排第 2，线上排第 5。[25xz/1](https://www.d2core.com/d4/planner?bd=25xz&var=1) 有 131 步和 21 次移除，25BM/5 无顺序。[26b0/2](https://www.d2core.com/d4/planner?bd=26b0&var=2) 的 01 盘仍指向已删 08，保留两盘 46 格但不可画接门。
-4. **W1**。25BM/5 的 550 在巢穴首领、地狱狂潮和梦魇地下城分别指炼狱欺诈、地狱奖赏、无畏信念。[幽暗之城实图](../overlay_native/tests/fixtures/war-plans.png)显示 0/7，需另核该分支的 549、551、560、562、563、692、712。泰瑞尔的恩惠的 816 为胜利的收获，目标 25。无加点顺序，不给下一点。
+1. **G1–G5、R1、R2**。[25BM/5](https://www.d2core.com/d4/planner?bd=25BM&var=5) 的 `gear.0` 为 Helm、900、`Affix_legendary_generic_117`。力量 121、护甲 1225、生命 1450、全抗 400、回火护甲 2000 只剩五个标签。按[装备样例](equipment-highlight-todo.md)分别验强度、套装、威能、组合。目录给出总护甲 100–150% 与闪避冷却代价 100%。附加键 `Talisman_SealAffix_Set_Barbarian_01_MaxFury` 指向 `Talisman_Barb_01`，条件值 2，网页显示两枚对应神符和装备加计 1。样例的 +11% 和至少一枚神符仍需实卡核验，不能把 rolls[0]=1 读成 1%。两个孔的 `Rune_Condition_CastRepeatSkill` 和 `Rune_Effect_CritBuff` 对应策尔、加尔。目录证实施放 5 技能、疲惫 3 秒、暴击 +2% 持续 5 秒上限 10% 及溢出，1 秒冷却不能证明触发次数。[手柄背包](../test/fixtures/controller-inventory.jpg)仅作不同组合和右侧空孔反例，仍缺这顶头盔实卡。
+2. **G1、G3、G4**。[25Cq/4](https://www.d2core.com/d4/planner?bd=25Cq&var=4) 的 `gear.0` 路西昂之冠目标 900，[已装头盔](../test/fixtures/25cq-helm.png) 为 850。历史回放命中智力、生命上限和资源消耗减免三行，生命回复是干扰。新源多出回火生命。[已装裤子](../test/fixtures/25cq-pants.png) 的汹涌风暴段在旧回放命中，当前 `gear.3` 为法师领主，不能沿用段落答案。[铁匠](../test/fixtures/blacksmith-compare.jpg)左已装右悬停，损失行不算右卡属性。[仓库](../test/fixtures/controller-stash.jpg)左存物右已装，不能写死方向。批量菜单不提供可分解意见。
+3. **K1、K2、P1**。25BM/5 突刺打击主节点 487 目标 1/15，同名分支 653、655、417。对照[技能侧栏](../test/fixtures/skill-pair-panel.webp)和[全屏](../test/fixtures/skill-pair-full.webp)检查定位，图中不能证明人物实点。仓库 `data/build_25BM.json` 仅五套，开荒旋风排第 1，本机历史缓存排第 2，线上排第 5。[25xz/1](https://www.d2core.com/d4/planner?bd=25xz&var=1) 有 131 步和 21 次移除，25BM/5 无顺序。[26b0/2](https://www.d2core.com/d4/planner?bd=26b0&var=2) 的 01 盘仍指向已删 08，保留两盘 46 格但不可画接门。
+4. **W1**。25BM/5 的 550 在巢穴首领、地狱狂潮和梦魇地下城分别指炼狱欺诈、地狱奖赏、无畏信念。[幽暗之城实图](../test/fixtures/war-plans.png)显示 0/7，需另核该分支的 549、551、560、562、563、692、712。泰瑞尔的恩惠的 816 为胜利的收获，目标 25。无加点顺序，不给下一点。
 5. **C1、R2**。[25At/3](https://www.d2core.com/d4/planner?bd=25At&var=3) 的装备护符 `gear.8.key=Amulet_Unique_Spiritborn_100` 与 [25At/1](https://www.d2core.com/d4/planner?bd=25At&var=1) 的护身符 `charms[4].key=Talisman_Charm_Unique_Amulet_Unique_Spiritborn_100` 同名「太阳鸟颈饰」。前者走装备槽，后者走神符面板。两者都缺同名对照实图。
 
 ## 数量核验与补样

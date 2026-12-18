@@ -6,7 +6,7 @@
 
 [配装页面](https://www.d2core.com/d4/planner?bd=25BM&var=5)的技能标签使用公开的 `state.ssr.data["d4_build_" + bd].data.variants`。按来源职业 `char` 和原始键连接[简中职业目录](https://cloudstorage.d2core.com/data/d4/74415/expertise_zhCN.json?env=prod&v=2026120301)与[技能目录](https://cloudstorage.d2core.com/data/d4/74415/skills_zhCN.json?env=prod&v=2026120301)。03 协议将原始数组保存在 `variants[].source.expertise` 和 `variants[].source.equipSkills`，`source.number` 从 1 开始。对照时带上配装、修订、职业和变体号。来源的 ptr/live 仅描述配装渠道。
 
-[离线样本](../overlay_native/tests/fixtures/class-mechanics.json)保留两类数组、修订、112 条职业目录的必要字段以及相关技能的名称、图标和修饰键。用 [node scripts/check-class-mechanics.cjs](../scripts/check-class-mechanics.cjs) 核对。另传 01 样本根目录可从 `dirs.json`、原始配装和 `exports` 内 55 份会话逐项复算。8 职业共 118 个选择均能在本职业唯一解析，涵盖 36 个不同键，其中 88 个为平铺数组项，30 个来自德鲁伊分组。只有 25xz 第 6 套为空。
+[离线样本](../test/fixtures/class-mechanics.json)保留两类数组、修订、112 条职业目录的必要字段以及相关技能的名称、图标和修饰键。用 [node test/overlay/check-class-mechanics.cjs](../test/overlay/check-class-mechanics.cjs) 核对。另传 01 样本根目录可从 `dirs.json`、原始配装和 `exports` 内 55 份会话逐项复算。8 职业共 118 个选择均能在本职业唯一解析，涵盖 36 个不同键，其中 88 个为平铺数组项，30 个来自德鲁伊分组。只有 25xz 第 6 套为空。
 
 ## 八职业采样
 
@@ -35,8 +35,8 @@
 
 ## 第 10 项已验证范围
 
-- [公开配装导入](../desktop_native/src/read_build.js)在 v1 的 `source` 和原始数组之外可选地携带 `classCatalog`。仅保存本职业引用的机制行、巫师附魔和明确分配武器的技能条目。缺失或重复的条目不借用其他职业的同名选项。目录超出 IPC 限制时优先保留原始方案。旧缓存无目录仍可读取。
-- [共享解析](../overlay_native/src/class_mechanics.rs)用职业与原始键核对，按变体检查互斥、绑定和分组。德鲁伊双选限定同一兽灵，死灵法师按兵种核对升级或牺牲，巫师核对附魔技能 ID，魂灵师以日月区分同名，术士拒绝跨组残片。野蛮人的实际分配字段必须在对应技能备选中且图标能由本技能或已选修饰解释。机制与武器分配独立验证。目录等级上限和技能投入分别保存，不产生游戏等级提示。
+- [公开配装导入](../src/desktop/web/read_build.js)在 v1 的 `source` 和原始数组之外可选地携带 `classCatalog`。仅保存本职业引用的机制行、巫师附魔和明确分配武器的技能条目。缺失或重复的条目不借用其他职业的同名选项。目录超出 IPC 限制时优先保留原始方案。旧缓存无目录仍可读取。
+- [共享解析](../src/shared/build_data/class_mechanics.rs)用职业与原始键核对，按变体检查互斥、绑定和分组。德鲁伊双选限定同一兽灵，死灵法师按兵种核对升级或牺牲，巫师核对附魔技能 ID，魂灵师以日月区分同名，术士拒绝跨组残片。野蛮人的实际分配字段必须在对应技能备选中且图标能由本技能或已选修饰解释。机制与武器分配独立验证。目录等级上限和技能投入分别保存，不产生游戏等级提示。
 - 桌面技能页展示“攻略目标”，切换变体、配装、标签页或载入缺目录的缓存会更新或隐藏。角色职业已确认且与配装相符、技能树已定位时，浮层状态栏可复用同一提示。提示在载入快照时生成，读帧时只核对职业并取当前变体。该文案没有标注角色在职业面板中实际已选、已解锁或已绑定。
 - 2026-12-12 在独立副本串行验证。10 份公开快照导入后的 IPC 为 60,142 至 315,045 字节，25GM 和 26b0 保持原有部分导入状态。新导出 55 份桌面会话，浮层复算得到 8 职业、118 项选择、6 项武器分配、1 套无目标。Node 导入与面板模拟 38 项通过，桌面 debug 默认 18 项通过、4 项忽略，另跑真实会话往返 1 项通过。浮层的来源、角色职业判定和桌面会话测试含手动项 23 项通过。职业颜色测试含构造帧，不能据此认定八个专属页面已实测。野蛮人专精实图见下节，其他职业的实机槽位、等级、锁定、已选边框与悬停对照均待核验。
 
@@ -45,15 +45,15 @@
 沿用 [02 本机原生工具链](highlight-baseline.md)与 [03 离线快照](highlight-import.md)。先运行不需要联网的目录核对，再开启 01 原始快照回放。导出目录使用本轮专用位置，避免混入旧会话。
 
 ```powershell
-node scripts/check-class-mechanics.cjs
+node test/overlay/check-class-mechanics.cjs
 $env:D4_IMPORT_REPLAY = Join-Path $env:TEMP 'honghud-coverage-20261212'
 $env:HONGHUD_PLANNER_FIXTURES = $env:D4_IMPORT_REPLAY
 Remove-Item Env:D4_IMPORT_EXPORT -ErrorAction SilentlyContinue
-node --test --test-concurrency=1 desktop_native/tests/read_build.test.cjs desktop_native/tests/selection.test.cjs
+node --test --test-concurrency=1 test/desktop/read_build.test.cjs test/desktop/selection.test.cjs
 $env:D4_IMPORT_EXPORT = Join-Path $env:TEMP 'honghud-class-10-export'
-cargo test --offline --locked -j1 --manifest-path desktop_native/Cargo.toml -- --test-threads=1
-cargo test --offline --locked -j1 --manifest-path desktop_native/Cargo.toml public_plans_round_trip_through_desktop_selection -- --ignored --test-threads=1 --nocapture
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml -- build_data:: character_class:: desktop_session:: --include-ignored --test-threads=1
+cargo test --offline --locked -j1 --manifest-path src/desktop/Cargo.toml -- --test-threads=1
+cargo test --offline --locked -j1 --manifest-path src/desktop/Cargo.toml public_plans_round_trip_through_desktop_selection -- --ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml -- build_data:: character_class:: desktop_session:: --include-ignored --test-threads=1
 ```
 
 本分支接入装备和回火后复验。Node 全部 41 项、桌面端默认 21 项和真实往返 1 项通过。浮层 release 默认 182 项通过，32 项默认忽略。另单跑职业机制 4 项、两项真实导出检查、回火 4 项和铁匠绘制 1 项均通过。55 份新会话逐一传到浮层，包含 118 项职业选择、6 项武器分配和 1 套空选择。
@@ -64,11 +64,11 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml -- b
 
 | 图与交互 | 画面真值 | 回放结果 |
 | --- | --- | --- |
-| [专精页](../overlay_native/tests/fixtures/class/expertise-side.png) | 右侧页签选中，左下技巧槽为长柄武器，长柄行 10/10 | 25BM 第 5 套在 (2059, 926) 下划 144 × 3 像素短线，不盖文字和进度条 |
-| [当前技巧悬停](../overlay_native/tests/fixtures/class/expertise-current.png) | 悬停卡明示长柄武器专精、武器技巧、级别 10/10 | 同一目标、等级和技巧槽判定保持不变 |
-| [单手斧悬停](../overlay_native/tests/fixtures/class/expertise-axe.png) | 单手斧 1/10，单手斧与长柄行都有红底 | 仍认长柄为当前技巧。把测试用攻略改为单手斧时只标单手斧，显示 1/10 及当前技巧为长柄 |
+| [专精页](../test/fixtures/class/expertise-side.png) | 右侧页签选中，左下技巧槽为长柄武器，长柄行 10/10 | 25BM 第 5 套在 (2059, 926) 下划 144 × 3 像素短线，不盖文字和进度条 |
+| [当前技巧悬停](../test/fixtures/class/expertise-current.png) | 悬停卡明示长柄武器专精、武器技巧、级别 10/10 | 同一目标、等级和技巧槽判定保持不变 |
+| [单手斧悬停](../test/fixtures/class/expertise-axe.png) | 单手斧 1/10，单手斧与长柄行都有红底 | 仍认长柄为当前技巧。把测试用攻略改为单手斧时只标单手斧，显示 1/10 及当前技巧为长柄 |
 
-[识别与测试](../overlay_native/src/expertise.rs)先查活动页签和“武器专精”“武器技巧”两处文字特征，先于在该页也会命中的装备探针。两帧确认后才可显示，冲突首帧撤销。已确认的其他职业优先。无职业读数时，仅在本页使用野蛮人信号，离页即失效。攻略行通过本变体的唯一原键、本职业目录名称和可见行标题共同定位。画面同时满足技巧槽和行图标底色、图形轮廓、可见名称且无歧义，才认定已选。已选线为绿色，其他攻略目标线为金色。遮挡后不能确认技巧槽时只显示目标并提示待确认。
+[识别与测试](../src/overlay/src/expertise.rs)先查活动页签和“武器专精”“武器技巧”两处文字特征，先于在该页也会命中的装备探针。两帧确认后才可显示，冲突首帧撤销。已确认的其他职业优先。无职业读数时，仅在本页使用野蛮人信号，离页即失效。攻略行通过本变体的唯一原键、本职业目录名称和可见行标题共同定位。画面同时满足技巧槽和行图标底色、图形轮廓、可见名称且无歧义，才认定已选。已选线为绿色，其他攻略目标线为金色。遮挡后不能确认技巧槽时只显示目标并提示待确认。
 
 三张图各自的七行等级均读作 1、4、10、1、10、10、10。进度条右边的数字与图标下的等级徽记必须相符。其他等级暂缺样本，保留未知。目录上限、满进度条、悬停红底均不能替代数字或选择证据。三图的当前技巧均为长柄，尚缺切到另一技巧、锁定、手柄和其他分辨率实图。没有执行分配或修改角色。
 
@@ -76,8 +76,8 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml -- b
 
 ```powershell
 $env:D4_EXPERTISE_WGC = Join-Path $env:TEMP 'honghud-tree-12-20261212/wgc'
-cargo test --locked --offline -j1 --manifest-path overlay_native/Cargo.toml -- expertise:: scene:: character_class:: desktop_session:: feedback:: --include-ignored --test-threads=1
-cargo test --locked --offline -j1 --manifest-path overlay_native/Cargo.toml offscreen_expertise_feedback -- --ignored --test-threads=1 --nocapture
+cargo test --locked --offline -j1 --manifest-path src/overlay/Cargo.toml -- expertise:: scene:: character_class:: desktop_session:: feedback:: --include-ignored --test-threads=1
+cargo test --locked --offline -j1 --manifest-path src/overlay/Cargo.toml offscreen_expertise_feedback -- --ignored --test-threads=1 --nocapture
 ```
 
 本分支复验使用换号修复后的实际职业跟踪器。桌面默认 21 项、导出回放 1 项通过。浮层 release 默认 184 项通过、34 项忽略，另跑专精、场景、职业、桌面会话、反馈与离屏绘制 34 项通过。三张专精图均显示“长柄武器专精 10/10 · 技巧槽已选”。
@@ -86,42 +86,42 @@ cargo test --locked --offline -j1 --manifest-path overlay_native/Cargo.toml offs
 
 简中 2560 × 1440，在巅峰 266 的永恒野蛮人上从角色页进入“精通”。实机 25BM 第 5 套显示“长柄武器专精 10/10 · 技巧槽已选”，绿色短线在第五行标题下，桌面状态为 `expertise_target`、`Barbarian`，上一页装备详情已消失。仅查看，未更改技巧。
 
-[永恒脱敏实图](../overlay_native/tests/fixtures/class/expertise-eternal.png)七行等级依次为 0、7、4、10、10、10、10。原样本同一位置的单手剑为 10，双手斧为 1。计数器右对齐，个位相比两位起点右移 12 像素。数字与图标下方的徽记仍需独立相符。0 级行标题为暗灰，要求字形吻合且两处都读为 0，不能以部分进度条推定等级。遮徽记、用旧角色单手斧徽记替换后均不发布等级。本分支复跑四项专精和一项离屏绘制，5 项通过，含新旧角色各七行。新补的 0、7 级为实图回放，当前实机攻略只要求长柄。其余级别、不同技巧与锁定样本仍待补。
+[永恒脱敏实图](../test/fixtures/class/expertise-eternal.png)七行等级依次为 0、7、4、10、10、10、10。原样本同一位置的单手剑为 10，双手斧为 1。计数器右对齐，个位相比两位起点右移 12 像素。数字与图标下方的徽记仍需独立相符。0 级行标题为暗灰，要求字形吻合且两处都读为 0，不能以部分进度条推定等级。遮徽记、用旧角色单手斧徽记替换后均不发布等级。本分支复跑四项专精和一项离屏绘制，5 项通过，含新旧角色各七行。新补的 0、7 级为实图回放，当前实机攻略只要求长柄。其余级别、不同技巧与锁定样本仍待补。
 
 ## 野蛮人技能要求与配装指定武器
 
-[目录切片](../overlay_native/tests/fixtures/class-arsenal.json)来自 01 的简中技能目录 74415，保留 14 个野蛮人技能的 6 种原文要求及允许选项。03 v1 会话沿用 `variants[].source.equipSkills` 内的 `arsenal` 和 `arsenalOptions`。[导入](../desktop_native/src/read_build.js)额外在 `classCatalog.skills[]` 保留引用技能自身的 `requirements` 与 `arsenalOptions`。未提供这两个字段的旧缓存可显示原来明确填写的攻略目标，技能目录要求保持未知。
+[目录切片](../test/fixtures/class-arsenal.json)来自 01 的简中技能目录 74415，保留 14 个野蛮人技能的 6 种原文要求及允许选项。03 v1 会话沿用 `variants[].source.equipSkills` 内的 `arsenal` 和 `arsenalOptions`。[导入](../src/desktop/web/read_build.js)额外在 `classCatalog.skills[]` 保留引用技能自身的 `requirements` 与 `arsenalOptions`。未提供这两个字段的旧缓存可显示原来明确填写的攻略目标，技能目录要求保持未知。
 
-[校验](../overlay_native/src/class_mechanics.rs)从目录单独查询要求。有明确分配时，职业、原键、图标和攻略选项必须成立，新增目录的选项集须与原文要求及攻略选项集各自相符。只改变选项顺序不影响结果。目录有冲突、重复或残缺时，撤掉该变体武器分配提示，专精仍可独立读取。此核验不表示游戏内已分配或已经装备某类武器。
+[校验](../src/shared/build_data/class_mechanics.rs)从目录单独查询要求。有明确分配时，职业、原键、图标和攻略选项必须成立，新增目录的选项集须与原文要求及攻略选项集各自相符。只改变选项顺序不影响结果。目录有冲突、重复或残缺时，撤掉该变体武器分配提示，专精仍可独立读取。此核验不表示游戏内已分配或已经装备某类武器。
 
 55 套共 330 个来源栏位，26 个选项值集中在 25BM 的 8 个栏位。第 1、2、5、6 套第 6 栏旋风斩指定双手钝击，第 4 套第 6 栏指定自动，第 5 套第 5 栏突刺打击指定双持。两招的目录原文均为“需要装备任意兵器类武器”。第 3 套第 6 栏双重横扫、第 4 套第 1 栏狂乱的原文均为“需要双持型武器”，唯一候选是双持，但作者未指定分配。两个栏位均不产生攻略分配目标。
 
 2026-12-12 独立副本单线程 debug 验证。桌面 Rust 7 项、浮层 Rust 6 项、Node 44 项通过，含 55 份新会话和 3 个离线 Chromium 窗口尺寸。可在生成当前桌面导出后用下列命令重算。第二条使用 01 旧会话，第三条同时要求新目录原文与选项逐项相符。
 
 ```powershell
-node scripts/check-class-mechanics.cjs
-node scripts/check-class-mechanics.cjs "$env:D4_IMPORT_REPLAY"
-node scripts/check-class-mechanics.cjs "$env:D4_IMPORT_REPLAY" "$env:D4_IMPORT_EXPORT"
-cargo test --offline --locked -j1 --manifest-path desktop_native/Cargo.toml -- build_data::class_mechanics:: class_mechanics_conflict public_plans_round_trip_through_desktop_selection --include-ignored --test-threads=1
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- build_data::class_mechanics:: desktop_session::tests::class_mechanics_reach --include-ignored --test-threads=1
+node test/overlay/check-class-mechanics.cjs
+node test/overlay/check-class-mechanics.cjs "$env:D4_IMPORT_REPLAY"
+node test/overlay/check-class-mechanics.cjs "$env:D4_IMPORT_REPLAY" "$env:D4_IMPORT_EXPORT"
+cargo test --offline --locked -j1 --manifest-path src/desktop/Cargo.toml -- build_data::class_mechanics:: class_mechanics_conflict public_plans_round_trip_through_desktop_selection --include-ignored --test-threads=1
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- build_data::class_mechanics:: desktop_session::tests::class_mechanics_reach --include-ignored --test-threads=1
 ```
 ## 野蛮人技能分配页的兵器选择
 
-简中键鼠 2560 × 1440 的四张原生 WGC 脱敏图，均只查看提示卡。[兵器选择识别](../overlay_native/src/arsenal.rs)同时要求技能格白框和图标、卡顶图标可见部分及技能名、“需要装备任意兵器类武器”、“兵器选择”、亮起的自动图标与“自动选择”、其余三个未亮图标、页脚“设置技能”和滚轮“循环武器”。候选坐标来自屏幕图标。技能的伤害、投入、等级和自动选用的装备图均不用于判断当前分配。已覆盖的当前值只有自动。旧缓存缺独立目录要求、职业未知、来源冲突、无明确分配或证据不足时撤销提示。
+简中键鼠 2560 × 1440 的四张原生 WGC 脱敏图，均只查看提示卡。[兵器选择识别](../src/overlay/src/arsenal.rs)同时要求技能格白框和图标、卡顶图标可见部分及技能名、“需要装备任意兵器类武器”、“兵器选择”、亮起的自动图标与“自动选择”、其余三个未亮图标、页脚“设置技能”和滚轮“循环武器”。候选坐标来自屏幕图标。技能的伤害、投入、等级和自动选用的装备图均不用于判断当前分配。已覆盖的当前值只有自动。旧缓存缺独立目录要求、职业未知、来源冲突、无明确分配或证据不足时撤销提示。
 
 | 脱敏画面 | 25BM 第 5 套攻略目标中心 | 第 4 套同帧对照 |
 | --- | --- | --- |
-| [赛季旋风斩](../overlay_native/tests/fixtures/class/seasonal-assign-whirl-rim.png) 15/15，当前自动 | 双手钝击 (1190, 901)，不同 | 自动 (1069, 901)，相符 |
-| [赛季突刺打击](../overlay_native/tests/fixtures/class/seasonal-assign-lunge-rim.png) 1/15，当前自动 | 双持 (1046, 961)，不同 | 无明确分配，撤销 |
-| [永恒旋风斩](../overlay_native/tests/fixtures/class/eternal-assign-whirl-rim.png) 19/15，物品贡献 4，当前自动 | 双手钝击 (1190, 936)，不同 | 自动 (1069, 936)，相符 |
-| [永恒突刺打击](../overlay_native/tests/fixtures/class/eternal-assign-lunge-rim.png) 有白框，尚未学习，缺少选择栏 | 撤销 | 撤销 |
+| [赛季旋风斩](../test/fixtures/class/seasonal-assign-whirl-rim.png) 15/15，当前自动 | 双手钝击 (1190, 901)，不同 | 自动 (1069, 901)，相符 |
+| [赛季突刺打击](../test/fixtures/class/seasonal-assign-lunge-rim.png) 1/15，当前自动 | 双持 (1046, 961)，不同 | 无明确分配，撤销 |
+| [永恒旋风斩](../test/fixtures/class/eternal-assign-whirl-rim.png) 19/15，物品贡献 4，当前自动 | 双手钝击 (1190, 936)，不同 | 自动 (1069, 936)，相符 |
+| [永恒突刺打击](../test/fixtures/class/eternal-assign-lunge-rim.png) 有白框，尚未学习，缺少选择栏 | 撤销 | 撤销 |
 
 独立副本单线程 debug 共 6 项通过。55 份真实会话逐一在赛季两图回放，旋风斩仅命中 25BM 第 1、2、4、5、6 套，突刺打击仅命中第 5 套。第 3 套两图无提示。另查 10 张相邻画面，包括无提示卡、只有卡且白框被挡、腾空斩同样有自动选择。逐项遮挡 12 处证据及点亮第二图标后均撤销。每图重复 2000 次，仅测内存画面，判页和完整读取平均分别为无卡 49/73 ns，赛季旋风 39.865/63.026 µs、突刺 43.191/64.612 µs，永恒旋风 53.464/74.428 µs。完整读取本身包含判页。未计入采集、切场景和绘制。
 
 ```powershell
 $env:D4_ARSENAL_WGC = Join-Path $env:TEMP 'honghud-tree-12-20261212/wgc'
 # D4_IMPORT_EXPORT 使用含职业技能要求的 55 份当前桌面导出
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- arsenal:: --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- arsenal:: --include-ignored --test-threads=1 --nocapture
 ```
 
 没有本机扩展样本时去掉 `--include-ignored`，仍可运行 5 项仓库实图及遮挡测试。
@@ -138,6 +138,6 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bi
 
 17 时 06 分，前台 release 从技能树切入。25xA 第 5 套在红色仪祭者上方显示金线，摘要为仪祭者碎片和深渊残片，当前为先锋。悬停粉色军团，当前值不变。切第 1 套，金线移动到紫色战术大师，攻略残片改为亵渎。悬停炼狱残片挡住目标，金线和摘要同时消失，状态为 `waiting_soul_shards`。移回军团恢复 `soul_shard_target`。切 25BM 第 3 套得到 `class_mismatch`，切回 25xA 第 5 套恢复，再回树页为 `locked`。全程未变更游戏选择。当前选项只实测先锋，换组后下排各残片、锁定与已选目标仍待实机。未把上排已选当作整套已满足。
 
-旧版在[首页](../overlay_native/tests/fixtures/class/warlock-shards.png)和[军团悬停](../overlay_native/tests/fixtures/class/warlock-pink.png)命中背包判据，因页签和下方红色背景恰好同时出现。现在先看职业页签和内标题，只有页签时不启动装备识别。两处背包判据仍保留在脱敏样本中。原图和仓内图各 6 张，分别回放第 1、5 套，各 10 次命中、2 次遮挡撤销。另验错职业、断线条、标题缺失、错组、重复选项和同组模拟选择。
+旧版在[首页](../test/fixtures/class/warlock-shards.png)和[军团悬停](../test/fixtures/class/warlock-pink.png)命中背包判据，因页签和下方红色背景恰好同时出现。现在先看职业页签和内标题，只有页签时不启动装备识别。两处背包判据仍保留在脱敏样本中。原图和仓内图各 6 张，分别回放第 1、5 套，各 10 次命中、2 次遮挡撤销。另验错职业、断线条、标题缺失、错组、重复选项和同组模拟选择。
 
-`cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- expertise:: scene:: feedback:: protocol_serializes_the_shared --include-ignored --test-threads=1` 共 25 项通过。需用含当前职业目录的桌面导出设置 `D4_IMPORT_EXPORT`，原图目录设为 `D4_SHARD_FRAMES` 和 `D4_EXPERTISE_WGC`。去掉 `--include-ignored` 可仅跑仓内样本。桌面默认 37 项通过、6 项忽略。
+`cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- expertise:: scene:: feedback:: protocol_serializes_the_shared --include-ignored --test-threads=1` 共 25 项通过。需用含当前职业目录的桌面导出设置 `D4_IMPORT_EXPORT`，原图目录设为 `D4_SHARD_FRAMES` 和 `D4_EXPERTISE_WGC`。去掉 `--include-ignored` 可仅跑仓内样本。桌面默认 37 项通过、6 项忽略。

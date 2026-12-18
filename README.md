@@ -8,11 +8,15 @@ v0.0.8 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内�
 
 安装包已内置[地狱狂潮蠕虫候选点数据](docs/hellwyrm.md)，无需另行下载。小地图和大地图标记默认开启，可在设置中分别关闭。该功能仅提示候选位置，不判断实际刷新。
 
+更多资料见[文档导航](docs/README.md)。
+
 ## 使用测试包
 
 点击顶栏「世界 Boss」查看本地时间表、选择提前提醒和试听系统提示音。默认提前 5 分钟静默提醒，最长可提前 1 小时。开启「游戏内常驻倒计时」后，本场开始时会自动切换到下一场。时间按常规周期离线推算，详见[使用说明](docs/player-guide.md)。
 
-完整解压 ZIP，双击 `Start-HongHUD.bat` 或 `HongHUD-D4.exe`。在源码目录中，启动脚本会打开本目录最近一次构建的版本。切换版本前请先退出旧版助手。
+完整解压 ZIP，双击 `Start-HongHUD.bat` 即可运行，玩家无需编译。切换版本前请先退出旧版助手。
+
+在源码目录双击同一个 `Start-HongHUD.bat` 会自动增量编译桌面端和悬浮层，校验运行资源后启动开发版。默认使用当前工作区，分支和提交会显示在启动窗口。多工作区选择、构建要求和排错见[本地开发与启动](docs/development.md)。
 
 输入配装编号（例如 `25BM`）或公开分享链接，导入后选择与角色对应的配装和变体。在线导入需要网络。导入的攻略、收藏和各自上次使用的方案保存在当前 Windows 用户的 `%LOCALAPPDATA%\HongHUD-D4`。
 
@@ -46,9 +50,9 @@ v0.0.8 Windows x64 测试版。导入暗黑核公开配装后，可在游戏内�
 商店预览包需要 Windows x64、PowerShell 7.4 或更高版本，以及 Windows SDK 的 `MakeAppx.exe`。在开发者命令行中运行：
 
 ```powershell
-./scripts/Build-HongHUD.ps1 -StageOnly
+./scripts/build/Build-HongHUD.ps1 -StageOnly
 $stage = Get-Content dist/last-build.txt
-./scripts/Build-StoreMsix.ps1 -Stage $stage -Preview
+./scripts/build/Build-StoreMsix.ps1 -Stage $stage -Preview
 ```
 
 预览包使用临时标识，用于检查布局。正式包将 `-Preview` 替换为 `-IdentityName`、`-Publisher`、`-PublisherDisplayName` 和 `-DisplayName` 四个参数及上述实际值。可用 `-MakeAppx` 指定 SDK 工具路径，用 `-Version` 指定递增的四段式版本号，最后一段为 0。产物位于 `dist/store/`。
@@ -57,7 +61,7 @@ $stage = Get-Content dist/last-build.txt
 
 GitHub Release 提供未签名的 Windows ZIP 和 SHA-256 校验文件。需要商店签名版本时，可从 [Microsoft Store](https://apps.microsoft.com/detail/9NJB0SHCMS8P) 安装。
 
-[地图数据](docs/hellwyrm.md#集成到安装包)随源码提供，构建时直接从本地读取。在 Windows x64 开发环境配置 Rust 工具链、对应链接器及 Windows 资源编译器（GNU 使用 windres，MSVC 使用 rc.exe）、PowerShell 7（或 Windows PowerShell 5.1）和 Microsoft VC 运行库后，从仓库根目录运行 `./scripts/Build-HongHUD.ps1`。脚本按 Cargo 锁文件构建程序，校验上游运行时归档，默认生成轻量包 `dist/HongHUD-D4-v0.0.8-test-windows-x64.zip`（使用系统 WebView2）和 SHA-256 文件；如需内嵌固定版本 WebView2，运行 `./scripts/Build-HongHUD.ps1 -Offline` 生成 `dist/HongHUD-D4-v0.0.8-test-windows-x64-offline.zip`（可通过 `-Version` 指定版本号）。
+[地图数据](docs/hellwyrm.md#集成到安装包)随源码提供，构建时直接从本地读取。在 Windows x64 开发环境配置 Rust 工具链、对应链接器及 Windows 资源编译器（GNU 使用 windres，MSVC 使用 rc.exe）、PowerShell 7（或 Windows PowerShell 5.1）和 Microsoft VC 运行库后，从仓库根目录运行 `./scripts/build/Build-HongHUD.ps1`。脚本按 Cargo 锁文件构建程序，校验上游运行时归档，默认生成轻量包 `dist/HongHUD-D4-v0.0.8-test-windows-x64.zip`（使用系统 WebView2）和 SHA-256 文件；如需内嵌固定版本 WebView2，运行 `./scripts/build/Build-HongHUD.ps1 -Offline` 生成 `dist/HongHUD-D4-v0.0.8-test-windows-x64-offline.zip`（可通过 `-Version` 指定版本号）。
 
 装备模型与字典来自 PaddlePaddle PP-OCRv6 tiny，许可证随模型提供。游戏界面图标和配装数据来自暗黑核公开资源。
 
@@ -66,7 +70,7 @@ GitHub Release 提供未签名的 Windows ZIP 和 SHA-256 校验文件。需要�
 旧版 `--verify` 依赖未随仓库提供的截图，已退役。使用仓库内的技能树样本验证定位和拖动跟踪。
 
 ```powershell
-cargo test --locked --release --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- matcher::tests
+cargo test --locked --release --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- matcher::tests
 ```
 
 ## 诊断日志

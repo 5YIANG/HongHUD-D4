@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>洪哥暗黑4助手 · 客户端资源库</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background:
+        radial-gradient(ellipse at 30% 0, #252024, transparent 800px), #0c0c0e;
+      color: #eee2ca;
+      margin: 0 auto;
+      max-width: 1480px;
+      padding: 24px 4%;
+      font:
+        15px/1.6 "Microsoft YaHei UI",
+        sans-serif;
+    }
+    header,
+    nav,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+      border-bottom: 1px solid #483e32;
+      padding-bottom: 15px;
+    }
+    h1,
+    h2,
+    b {
+      margin: 0;
+      font-family: SimSun, serif;
+      letter-spacing: 1px;
+    }
+    h1 {
+      font-size: 24px;
+    }
+    small,
+    footer,
+    #note {
+      font-size: 13px;
+      color: #b6ab9b;
+    }
+    input,
+    select,
+    button {
+      font: inherit;
+      color: inherit;
+      background: #19191b;
+      border: 1px solid #4a4036;
+      padding: 7px 12px;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    input {
+      flex: 1;
+      min-width: 180px;
+      cursor: text;
+    }
+    button:is(:hover, :focus-visible),
+    button[aria-pressed="true"],
+    select:focus {
+      border-color: #cd9c52;
+      color: #ffd591;
+      background: #35281d;
+    }
+    nav {
+      margin: 20px 0 12px;
+      gap: 5px;
+    }
+    nav button {
+      font-size: 14px;
+    }
+    footer {
+      margin: 18px 0;
+    }
+    footer span {
+      margin-right: auto;
+    }
+    button:disabled {
+      opacity: 0.35;
+      pointer-events: none;
+    }
+    main {
+      display: grid;
+      gap: 9px;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    }
+    main button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 14px 8px;
+      background: linear-gradient(155deg, #211d1c, #131315);
+      min-width: 0;
+    }
+    img {
+      display: block;
+      object-fit: contain;
+    }
+    main img {
+      width: 100%;
+      height: 86px;
+      filter: drop-shadow(0 4px 4px #000);
+    }
+    main span {
+      width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 14px;
+    }
+    main small {
+      font-size: 11px;
+      font-family: Consolas, monospace;
+    }
+    dialog {
+      background: #181618;
+      color: #e7dabe;
+      border: 1px solid #b48b50;
+      width: min(94vw, 760px);
+      overflow-wrap: anywhere;
+      padding: 24px;
+    }
+    dialog::backdrop {
+      background: #000b;
+    }
+    dialog img {
+      max-width: 100%;
+      max-height: 52vh;
+      margin: 12px auto;
+    }
+    dialog button {
+      float: right;
+    }
+    #note {
+      margin-top: 12px;
+    }
+    details {
+      margin: 12px 0;
+      color: #cabca6;
+    }
+    summary {
+      cursor: pointer;
+    }
+    #audit {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+    }
+    #audit div {
+      border-left: 2px solid #876841;
+      padding-left: 10px;
+    }
+    a {
+      color: #d4af75;
+    }
+  </style>
+  <header>
+    <div>
+      <h1>洪哥暗黑4助手 · 资源图鉴</h1>
+      <small id="version"></small>
+    </div>
+    <label>游戏文本　<select id="lang" aria-label="游戏文本"></select></label>
+  </header>
+  <nav id="tabs"></nav>
+  <div class="row">
+    <select id="hero" aria-label="职业"></select
+    ><input
+      id="query"
+      type="search"
+      placeholder="搜索游戏名称、内部名或编号"
+    /><label
+      ><input style="min-width: 0" type="checkbox" id="missing" /> 仅缺图</label
+    >
+  </div>
+  <div id="note">游戏文本加载中…</div>
+  <details>
+    <summary>五大功能覆盖情况</summary>
+    <div id="audit"></div>
+  </details>
+  <footer>
+    <span id="status"></span><button id="prev">上一页</button><b id="page"></b
+    ><button id="next">下一页</button>
+  </footer>
+  <main></main>
+  <dialog>
+    <button id="close">关闭</button>
+    <h2></h2>
+    <small></small>
+    <div id="pictures"></div>
+  </dialog>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      json = async (k) => {
+        const r = await fetch(k + ".json");
+        if (!r.ok) throw Error(k);
+        return r.json();
+      },
+      el = (n, t) => {
+        const e = document.createElement(n);
+        e.textContent = t;
+        return e;
+      };
+    const tabs = {
+      skills: "技能树",
+      equipment: "装备",
+      rune: "符文",
+      gem: "宝石",
+      charm: "神符",
+      seal: "封印",
+      glyph: "雕文",
+      paragon: "巅峰节点",
+      war: "战争计划",
+      merc: "佣兵",
+      class: "职业徽标",
+      expertise: "武器专精",
+      power: "职业机制",
+      tooltip: "悬浮卡",
+      talisman: "护身符",
+      atlas: "图集",
+      art: "其他切片",
+      all: "全部",
+    };
+    const state = { tab: "skills", page: 1, hero: "", lang: "zhCN" },
+      pageSize = 36;
+    let data,
+      report,
+      frames,
+      locale,
+      english,
+      generation = 0;
+    const language = (k) => json("locales/" + k + ".names");
+    const title = (x) =>
+      x.kind === "class"
+        ? locale.classes[x.hero]
+        : locale[x.locale] || english[x.locale] || x.key;
+    const ids = (x) => x.variants?.[state.hero] || x.frames;
+    function preview(x) {
+      return x.file || frames[ids(x)[0]]?.[5];
+    }
+    function picture(file) {
+      if (!file) return el("span", "缺少独立图标");
+      const img = el("img", "");
+      img.src = file;
+      img.alt = "";
+      return img;
+    }
+    function openItem(x) {
+      const d = $("dialog");
+      d.querySelector("h2").textContent = title(x);
+      d.querySelector("small").textContent =
+        x.key + " · " + x.id + (x.reason ? " · " + x.reason : "");
+      const box = $("#pictures");
+      box.replaceChildren();
+      if (x.file || !ids(x).length) box.append(picture(x.file));
+      for (const u of ids(x)) {
+        let [i, l, t, w, h, file] = frames[u];
+        box.append(
+          picture(file),
+          el(
+            "small",
+            "Frame " + u + "　/　Texture " + i + "　/　" + w + " × " + h,
+          ),
+        );
+      }
+      d.showModal();
+    }
+    function draw() {
+      const q = $("#query").value.trim().toLowerCase(),
+        kind = state.tab;
+      let rows = data.filter(
+        (x) =>
+          (kind === "all" ||
+            x.kind === kind ||
+            x.kind.startsWith(kind + ".") ||
+            (kind === "power" && x.kind.endsWith(".mechanics")) ||
+            (["tooltip", "talisman"].includes(kind) &&
+              x.kind.endsWith("." + kind))) &&
+          (!state.hero ||
+            x.hero === state.hero ||
+            (!x.hero && x.variants?.[state.hero])) &&
+          (!$("#missing").checked || x.reason) &&
+          (!q ||
+            [title(x), x.key, x.id, ...x.frames]
+              .join(" ")
+              .toLowerCase()
+              .includes(q)),
+      );
+      const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+      state.page = Math.min(state.page, pages);
+      $("#prev").disabled = state.page === 1;
+      $("#next").disabled = state.page === pages;
+      $("#status").textContent =
+        rows.length +
+        " 条记录　·　" +
+        rows.filter((x) => !x.reason).length +
+        " 条有图";
+      $("#page").textContent = state.page + " / " + pages;
+      $("main").replaceChildren(
+        ...rows
+          .slice((state.page - 1) * pageSize, state.page * pageSize)
+          .map((x) => {
+            let a = el("button", "");
+            a.title = title(x) + " · " + x.key;
+            a.append(
+              picture(preview(x)),
+              el("span", title(x)),
+              el("small", x.kind + "  /  " + x.id),
+            );
+            a.onclick = () => openItem(x);
+            return a;
+          }),
+      );
+    }
+    async function change(code) {
+      const seq = ++generation,
+        v = await language(code);
+      if (seq !== generation) return;
+      locale = v;
+      state.lang = code;
+      $("#hero").replaceChildren(
+        new Option("全部职业", ""),
+        ...Object.entries(v.classes).map(([k, name]) => new Option(name, k)),
+      );
+      $("#hero").value = state.hero;
+      $("#note").textContent =
+        "仅列当前版本筛选集。职业筛选显示明确关联项，通用资源请看全部职业。缺少译名时依次显示英文和内部名。";
+      draw();
+    }
+    async function init() {
+      [data, report, frames, english] = await Promise.all([
+        json("catalog"),
+        json("report"),
+        json("frames"),
+        language("enUS"),
+      ]);
+      $("#version").textContent =
+        "S" +
+        report.season +
+        "　/　" +
+        report.build +
+        "　/　" +
+        report.frames +
+        " 个独立切片";
+      for (const k of Object.keys(report.languages))
+        $("#lang").add(new Option(k, k));
+      $("#lang").value = state.lang;
+      for (const [k, label] of Object.entries(tabs)) {
+        let b = el("button", label);
+        b.setAttribute("aria-pressed", k === state.tab);
+        b.onclick = () => {
+          document
+            .querySelector("nav [aria-pressed=true]")
+            .setAttribute("aria-pressed", false);
+          b.setAttribute("aria-pressed", true);
+          state.tab = k;
+          state.page = 1;
+          state.hero = "";
+          $("#hero").value = "";
+          $("#query").value = "";
+          $("#missing").checked = false;
+          draw();
+        };
+        $("#tabs").append(b);
+      }
+      for (const k of ["equipment", "skills", "paragon", "war", "merc"]) {
+        let v = report.categories[k];
+        $("#audit").append(
+          el("div", tabs[k] + "　" + v.withImage + " / " + v.records),
+        );
+      }
+      $("#close").onclick = () => $("dialog").close();
+      $("#lang").onchange = (e) => change(e.target.value);
+      $("#hero").onchange = (e) => {
+        state.hero = e.target.value;
+        state.page = 1;
+        draw();
+      };
+      $("#missing").onchange = $("#query").oninput = () => {
+        state.page = 1;
+        draw();
+      };
+      $("#prev").onclick = () => {
+        state.page--;
+        draw();
+      };
+      $("#next").onclick = () => {
+        state.page++;
+        draw();
+      };
+      await change(state.lang);
+    }
+    init().catch((e) => ($("#note").textContent = "读取失败 " + e.message));
+  </script>
+</html>

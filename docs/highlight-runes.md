@@ -2,11 +2,11 @@
 
 2026-12-12。取 [25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5) 的头盔。原槽 `gear.0` 的第一孔是条件符文策尔，第二孔是效果符文加尔。两个目标键分别为 `Rune_Condition_CastRepeatSkill` 和 `Rune_Effect_CritBuff`。赫拉迪姆附加与这两孔分开。
 
-[目录映射](../overlay_native/src/gear_sockets.rs)按选中方案、装备原槽、孔序、类别、键和图标编号校验。[卡面比对](../overlay_native/src/gear_runes.rs)复用单张卡已有的 OCR，要求同一标题的两枚名称、供品分子分母和前后缀能在目录中唯一对应。标题必须在同一行。单枚相符时，仅标记该枚有文字证据的说明。没有可核对的标题、标题被拆开、重复或碰到页脚都不拼接。标题上的“符文”、损失区的“插槽 (2)”都不能证明镶嵌内容。
+[目录映射](../src/shared/build_data/gear_sockets.rs)按选中方案、装备原槽、孔序、类别、键和图标编号校验。[卡面比对](../src/shared/build_data/gear_runes.rs)复用单张卡已有的 OCR，要求同一标题的两枚名称、供品分子分母和前后缀能在目录中唯一对应。标题必须在同一行。单枚相符时，仅标记该枚有文字证据的说明。没有可核对的标题、标题被拆开、重复或碰到页脚都不拼接。标题上的“符文”、损失区的“插槽 (2)”都不能证明镶嵌内容。
 
 ## 25BM 的实读与目录
 
-[已装单卡](../overlay_native/tests/fixtures/equipment/helm-equipped.png)与[双卡](../overlay_native/tests/fixtures/equipment/helm-combo.png)是同一件 789 强度的头盔在两个位置。下表是原始 CPU OCR 数组从零开始的下标。去掉图标框后，显示使用过滤后数组对应的坐标。
+[已装单卡](../test/fixtures/equipment/helm-equipped.png)与[双卡](../test/fixtures/equipment/helm-combo.png)是同一件 789 强度的头盔在两个位置。下表是原始 CPU OCR 数组从零开始的下标。去掉图标框后，显示使用过滤后数组对应的坐标。
 
 | 证据 | 双卡左侧 | 单卡 | 核对结果 |
 | --- | --- | --- | --- |
@@ -22,12 +22,12 @@
 - 将双卡和单卡的完整 OCR 原文分别输入识别器，双卡焦点“无惧威压符文小帽”没有符文标记，已装侧和单卡各有 6 行。这里统计的是两次展示的同一实物。
 - 固定同一段实读文字，切换 25BM 第 3、4 套头盔，均只匹配策尔的条件两行。25Cq 第 5 套头盔只匹配加尔的效果及溢出三行，第 4 套无匹配。25I3 第 7、8、10 套的策尔加尔在裤子，不能借给头盔。
 - 55 份公开会话的 530 件装备有 93 对、41 种组合。用目录生成标题并逐个回读，用于核查键和顺序。实际画面已验证头盔、双手剑上的两个组合。每组其他说明仍需逐卡实测。
-- 将 `D4_IMPORT_EXPORT` 指向含 `gearSockets` 的 55 份桌面导出，在仓库根目录运行 `cargo test --locked --offline --manifest-path overlay_native/Cargo.toml gear_runes -- --include-ignored --nocapture`。常规用例含转写、缺行、错序、重复、损失区和供品冲突。
+- 将 `D4_IMPORT_EXPORT` 指向含 `gearSockets` 的 55 份桌面导出，在仓库根目录运行 `cargo test --locked --offline --manifest-path src/overlay/Cargo.toml gear_runes -- --include-ignored --nocapture`。常规用例含转写、缺行、错序、重复、损失区和供品冲突。
 - 装备卡上的组合仅证明卡内文字。单件列表、独立悬停、镶嵌预览、空孔与锁孔、切换时残留、战斗中的生效状态需要各自验收。以上结果没有使用 02 保留集调参。
 
 ## 镶嵌物页上方已装双手剑
 
-[25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5)的 `gear.12.sockets` 按顺序为莫尼 `Rune_Condition_OnStutterStep` 和夸 `Rune_Effect_MobilityBuff`。[原生 2560×1440 双手剑图](../overlay_native/tests/fixtures/gems/equipped-socket-sword-panel.png)悬停 (2472,802)，已装备强度 850，卡面“莫尼夸 (100/50) - 轻盈 疾行如风”。只核对这件实物，不据此推断自由背包中的独立符文已镶嵌。
+[25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5)的 `gear.12.sockets` 按顺序为莫尼 `Rune_Condition_OnStutterStep` 和夸 `Rune_Effect_MobilityBuff`。[原生 2560×1440 双手剑图](../test/fixtures/gems/equipped-socket-sword-panel.png)悬停 (2472,802)，已装备强度 850，卡面“莫尼夸 (100/50) - 轻盈 疾行如风”。只核对这件实物，不据此推断自由背包中的独立符文已镶嵌。
 
 初次回放 3 行装备正常，符文只亮标题。原 OCR 连续两行为“施放 2个机动或骇术技能。(1”和“次):”，完整次数后的冒号导致后续说明全被拒绝。打通次数后，目录基础持续为 5 秒，卡面实际为 10 秒，又与原来仅适用于多层效果的百分比变化不同。
 
@@ -38,8 +38,8 @@
 复跑需设置 `D4_IMPORT_EXPORT`，并在测试可执行文件旁备有配套的 `onnxruntime.dll`。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- hovering_above_gems_reads_equipment_and_clears_on_exit gear_runes:: affix::sockets:: gear_sockets:: compact_f8_keeps --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- hovering_above_gems_reads_equipment_and_clears_on_exit gear_runes:: affix::sockets:: gear_sockets:: compact_f8_keeps --include-ignored --test-threads=1 --nocapture
 ```
 ### 实机复查
 
-2026-12-12，赛季独狼野蛮人，简中键鼠 2560×1440，25BM 第 5 套，从背包空格移入。[逐侧记录](../overlay_native/tests/socket-09-sword.jsonl)第 1 次双手剑 850 在 428.989 ms 提交，种类、力量、生命与符文 6 行都在对应行。F8 现场核对 100/50、实读 10 秒、基础 5 秒、冷却 1 秒及溢出，无激活断言。第 6 次由单枚红宝石移回头盔 789，装备 5 行、策尔加尔 6 行，424.405 ms 提交。最后移入空格，无后续提交。此轮为合并开发版 CPU release，另含短暂候选恢复与单卡排版，未见恢复事件。6 次提交全部超 300 ms，不能据此验收延迟。
+2026-12-12，赛季独狼野蛮人，简中键鼠 2560×1440，25BM 第 5 套，从背包空格移入。[逐侧记录](../test/baselines/socket-09-sword.jsonl)第 1 次双手剑 850 在 428.989 ms 提交，种类、力量、生命与符文 6 行都在对应行。F8 现场核对 100/50、实读 10 秒、基础 5 秒、冷却 1 秒及溢出，无激活断言。第 6 次由单枚红宝石移回头盔 789，装备 5 行、策尔加尔 6 行，424.405 ms 提交。最后移入空格，无后续提交。此轮为合并开发版 CPU release，另含短暂候选恢复与单卡排版，未见恢复事件。6 次提交全部超 300 ms，不能据此验收延迟。

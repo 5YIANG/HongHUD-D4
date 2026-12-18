@@ -11,7 +11,7 @@
 | 攻略的技能节点、等级和巅峰盘结构 | 技能数值明确标为攻略目标。阵盘只有在职业、目录与拓扑可用时显示 | 换变体、换配装、退款、关闭选盘时作废旧搜索或读名结果。重开同名面板也不能接收前次回包 |
 | 标题及前台游戏窗口、可读客户区 | 使用同一份新帧分类，按页面启动对应识别。相对窗口坐标用于悬停、拖动、卡片和绘制 | 平移可保留局部坐标，换窗口或变化分辨率等待匹配尺寸的新帧。切出清除职业证据，读选择失败暂停，绘制失败隐藏并间隔 100 ms 重试 |
 
-[场景路由](../overlay_native/src/scene.rs)与[主循环](../overlay_native/src/main.rs)区分历史稳定页与本帧可用页。缓存帧不能确认变化。巅峰盘转入选盘期间保留入口线索，停止发布原盘结果。[读名任务](../overlay_native/src/paragon_guide.rs)限单个在途，过期回包非阻塞回收。[双卡定位](../overlay_native/src/affix_card.rs)复用原灰度采样。[装备识别](../overlay_native/src/affix.rs)按卡片独立检查文字、代次和返回时的行位置。
+[场景路由](../src/overlay/src/scene.rs)与[主循环](../src/overlay/src/main.rs)区分历史稳定页与本帧可用页。缓存帧不能确认变化。巅峰盘转入选盘期间保留入口线索，停止发布原盘结果。[读名任务](../src/overlay/src/paragon/guide.rs)限单个在途，过期回包非阻塞回收。[双卡定位](../src/overlay/src/affix_card.rs)复用原灰度采样。[装备识别](../src/overlay/src/affix.rs)按卡片独立检查文字、代次和返回时的行位置。
 
 ## 实机
 
@@ -26,7 +26,7 @@
 | C 关页再开 | idle 后重读，不能借用前次提交 | 右 2 左 2，扫描编号更新 |
 | 移第 5 格稀有胸甲，再移空格 | 焦点无命中，已装怒气回复、全抗，空格撤销 | 右 0 左 2，红色损失行未亮，空格 hidden |
 
-[node scripts/check-highlight-scene.cjs](../scripts/check-highlight-scene.cjs) 检查[脱敏实测](../overlay_native/tests/scene-live.json)的 10 次逐侧提交、15 行与状态顺序。传入 `%TEMP%\honghud-scene-04-20261212` 可从本机诊断重新提取。卡片 side 0 表示焦点，1 表示对照。坐标为物理像素，行中心容差 8 px。每组计时起点是重新跟踪悬停的时刻，切变体时已存在可读卡片。首次冷提交两侧 525.452 / 659.566 ms，热换物 389.612 / 521.488 ms。单轮含切换操作，不用作 02 同序性能替换判据。状态日志有节流，不能用它量化屏幕余亮时长。空格约 520 ms 时目视无残留，其他切换在稳定后检查。未进行逐显示帧的闪烁测量。
+[node test/overlay/check-highlight-scene.cjs](../test/overlay/check-highlight-scene.cjs) 检查[脱敏实测](../test/baselines/scene-live.json)的 10 次逐侧提交、15 行与状态顺序。传入 `%TEMP%\honghud-scene-04-20261212` 可从本机诊断重新提取。卡片 side 0 表示焦点，1 表示对照。坐标为物理像素，行中心容差 8 px。每组计时起点是重新跟踪悬停的时刻，切变体时已存在可读卡片。首次冷提交两侧 525.452 / 659.566 ms，热换物 389.612 / 521.488 ms。单轮含切换操作，不用作 02 同序性能替换判据。状态日志有节流，不能用它量化屏幕余亮时长。空格约 520 ms 时目视无残留，其他切换在稳定后检查。未进行逐显示帧的闪烁测量。
 
 ## 回放边界
 
@@ -40,20 +40,20 @@
 按 [02 的 Rust 环境与回放命令](highlight-baseline.md#复跑)执行，桌面 Rust 默认 8 通过、2 忽略，悬浮层 release 默认 119 通过、10 忽略。另跑 03 的 55 份会话、25Cq ORT 两图通过。装备调参集与保留集各复查一轮，共 12 侧、22/27 行，手柄仓库 5 行仍漏，未出现额外行、超时或可观测闪烁。两侧**角色定位**和**行匹配**分开计数。双卡成功侧回放最慢 287.955 ms。未调整既有漏行的通过标准。
 
 ```powershell
-node scripts/check-highlight-scene.cjs
-cargo test --offline --locked --manifest-path desktop_native/Cargo.toml
-cargo test --offline --locked --release --manifest-path overlay_native/Cargo.toml
-cargo test --offline --locked --release --manifest-path overlay_native/Cargo.toml equipment_replay::both_25cq_screens_highlight_matching_affixes -- --ignored --exact
+node test/overlay/check-highlight-scene.cjs
+cargo test --offline --locked --manifest-path src/desktop/Cargo.toml
+cargo test --offline --locked --release --manifest-path src/overlay/Cargo.toml
+cargo test --offline --locked --release --manifest-path src/overlay/Cargo.toml equipment_replay::both_25cq_screens_highlight_matching_affixes -- --ignored --exact
 ```
 
 ### 断线弹窗与角色历史
 
-2026-12-12 野蛮人使用 25BM/5 时发生真实断线，旧版已撤下图形并返回 `idle`，桌面仍保留 `game_class=Barbarian`、`last_match=paragon_locked`。用[仅保留对话框的 WGC 画面](../overlay_native/tests/fixtures/realms/network-dialog.png)复验，简中 2560×1440，SHA-256 `e3c14de0c807eee20699e9b5788c4df9577e12a5d97815dadacff78c4a5695d2`。
+2026-12-12 野蛮人使用 25BM/5 时发生真实断线，旧版已撤下图形并返回 `idle`，桌面仍保留 `game_class=Barbarian`、`last_match=paragon_locked`。用[仅保留对话框的 WGC 画面](../test/fixtures/realms/network-dialog.png)复验，简中 2560×1440，SHA-256 `e3c14de0c807eee20699e9b5788c4df9577e12a5d97815dadacff78c4a5695d2`。
 
 - 仅在左右标题底纹、上下暗边、菱形及接受按钮结构吻合后核对标题七字和正文四处字形。普通画面先短路，候选最多另抽 704 个点，无全屏搜索、模型或新后台任务。黑色遮罩不参与判断。
 - 断线优先于底层页面，第一帧即进入空闲，撤下旧画面，沿用选角清理路径。职业、上次匹配和上次问题均归空。断线期间即使背后还能看到职业装备栏，也不能重建职业或接收巅峰盘淡出期的回包。重连后需重新确认页面和职业，桌面仍使用原状态协议。
 - 回放覆盖真实断线图、将同一弹窗区域放到真实装备栏上的组合用例、100 ms 职业采样间隔内断线、同职业恢复、无职业历史，以及遮掉单字、正文、按钮、菱形的四个反例。release 常规 205 通过、48 项按原配置忽略，相关 10 项另跑全过。仓内 45 张可构造场景输入的截图及独立临时采样按内容去重后共 63 张，其中真实断线 1 张命中，62 张负例中 50 张同分辨率，均无误判。未人为触发断线。其他弹窗文案、分辨率、语言及缩放仍待实样。
 
 ```powershell
-cargo test --release --locked --offline --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- disconnect scene::tests::definite_exits character_class::tests::seasonal_hud desktop_session::tests::same_plan feedback::tests::
+cargo test --release --locked --offline --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- disconnect scene::tests::definite_exits character_class::tests::seasonal_hud desktop_session::tests::same_plan feedback::tests::
 ```

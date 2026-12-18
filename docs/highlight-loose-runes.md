@@ -23,9 +23,9 @@
 下面的 Rust 回放用第 09 项桌面会话导出目录 `D4_IMPORT_EXPORT` 和上表五张图所在目录 `D4_RUNE_REPLAY`。工作目录为仓库根，测试二进制旁放与正式版相同的 `onnxruntime.dll`。仓库中的来源简表足以复算各方案使用次数。真实图文件和完整配装会话留在本机。
 
 ```powershell
-node scripts/check-loose-runes.cjs
-node scripts/check-loose-runes.cjs $env:D4_RUNE_REPLAY
-cargo test --release --offline --locked -j 1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay rune_item:: -- --include-ignored --test-threads=1 --nocapture
+node test/overlay/check-loose-runes.cjs
+node test/overlay/check-loose-runes.cjs $env:D4_RUNE_REPLAY
+cargo test --release --offline --locked -j 1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay rune_item:: -- --include-ignored --test-threads=1 --nocapture
 ```
 
 修复前的两次 release 回放均按原四张图（不含 `eternal-moni-rails.png`），再切到第 6 套、切回第 5 套。第一次单独运行单枚测试，第二次与组合符文及宝石测试共用同一测试进程。每次均在无悬停图零扫描，随后 5 次提交各启动一次识别，持续四次新帧验证均未额外启动。第二次同一测试进程此前已读其他卡，首件不作为冷启动基线。
@@ -49,9 +49,9 @@ cargo test --release --offline --locked -j 1 --manifest-path overlay_native/Carg
 
 ## 2026-12-12 14 时 36 分实机复查
 
-永恒野蛮人，简中键鼠，2560×1440，25BM/5。[原始漏读](../overlay_native/tests/equipment-09-moni-before.jsonl)还包括同格第三次失败，前段后台有编译且捕捉多次中断，同一次裤子悬停被拆为四段、提交三次，不能按三次独立成功计。原雅克斯和兹克均正确显示未指定，分别 301.482 和 331.184 ms。脚本可在无游戏、无图片时校验两份脱敏提交记录。
+永恒野蛮人，简中键鼠，2560×1440，25BM/5。[原始漏读](../test/baselines/equipment-09-moni-before.jsonl)还包括同格第三次失败，前段后台有编译且捕捉多次中断，同一次裤子悬停被拆为四段、提交三次，不能按三次独立成功计。原雅克斯和兹克均正确显示未指定，分别 301.482 和 331.184 ms。脚本可在无游戏、无图片时校验两份脱敏提交记录。
 
-[修后记录](../overlay_native/tests/equipment-09-moni-after.jsonl)从莫尼已展开时启动，冷样本一次 233.680 ms，含排队 119.032 ms。热切换雅克斯 299.147 ms、空格无扫描、回莫尼 295.278 ms。莫尼两次均仅标标题和供品，两条线的中心 y 为 781.5 和 917.5，非目标雅克斯零行。F8 明示背包莫尼 × 2、获得 100 份供品、攻略双手剑配夸、镶嵌未知。换格、空格、换页后撤下。热路径唯一应亮样本首读 210.434 ms，至提交另 84.844 ms，P50 和 P95 均 295.278 ms。两次应亮无超 300 ms，样本小且冷启动时提示卡已展开，不作普遍性结论。
+[修后记录](../test/baselines/equipment-09-moni-after.jsonl)从莫尼已展开时启动，冷样本一次 233.680 ms，含排队 119.032 ms。热切换雅克斯 299.147 ms、空格无扫描、回莫尼 295.278 ms。莫尼两次均仅标标题和供品，两条线的中心 y 为 781.5 和 917.5，非目标雅克斯零行。F8 明示背包莫尼 × 2、获得 100 份供品、攻略双手剑配夸、镶嵌未知。换格、空格、换页后撤下。热路径唯一应亮样本首读 210.434 ms，至提交另 84.844 ms，P50 和 P95 均 295.278 ms。两次应亮无超 300 ms，样本小且冷启动时提示卡已展开，不作普遍性结论。
 
 切回装备后双孔裤子 463.589 ms，+120 亮，F8 明示 +90 不同且普通护甲未读到，详情不压卡。此次走稳定帧分支，未提前派发。
 
@@ -59,12 +59,12 @@ cargo test --release --offline --locked -j 1 --manifest-path overlay_native/Carg
 
 2026-12-12，赛季野蛮人，简中键鼠 2560×1440，25BM 第 5 套。下方切到镶嵌物时，上方装备仍可查看。修前从策尔移到头盔停了 30.240 秒没有派发。修后在页签可见、光标位于已装格且左右和底边都有白框时，走装备卡流程，仍要求卡在该格正左侧。页签被长卡挡住时沿用原装备入口。格位随焦点记录，换格和移出撤销。尺寸仅在这套布局核实，不能外推到手柄。
 
-[逐次提交和未派发事件](../overlay_native/tests/socket-09-worn.jsonl)中首次启动时双手剑已展开，冷读 289.489 ms，3 条普通行正确，莫尼夸标题有标，5 行说明缺失，另查原因。空格无扫描。从策尔（2 行）直达头盔（5 行装备、6 行符文）、裤子（1 行怒气回复）、双手钉锤（含种类共 4 行），各一次提交，依次为 291.759、402.260、369.892、314.714 ms。裤子 F8 将 +30 点力量 ×2 和攻略 +120 点力量 ×2 分列。钉锤两颗头骨未混入普通词缀。随后主手、副手各漏一次，停留 53.853 和 37.406 秒仍未派发。热侧 6 次中成功提交 4 次，成功 P50/P95 为 314.714/402.260 ms，成功中慢于 300 ms 的有 3 次，计入漏读后 5/6 未在 300 ms 内提交。
+[逐次提交和未派发事件](../test/baselines/socket-09-worn.jsonl)中首次启动时双手剑已展开，冷读 289.489 ms，3 条普通行正确，莫尼夸标题有标，5 行说明缺失，另查原因。空格无扫描。从策尔（2 行）直达头盔（5 行装备、6 行符文）、裤子（1 行怒气回复）、双手钉锤（含种类共 4 行），各一次提交，依次为 291.759、402.260、369.892、314.714 ms。裤子 F8 将 +30 点力量 ×2 和攻略 +120 点力量 ×2 分列。钉锤两颗头骨未混入普通词缀。随后主手、副手各漏一次，停留 53.853 和 37.406 秒仍未派发。热侧 6 次中成功提交 4 次，成功 P50/P95 为 314.714/402.260 ms，成功中慢于 300 ms 的有 3 次，计入漏读后 5/6 未在 300 ms 内提交。
 
-从[主手与副手等五张脱敏图](../overlay_native/tests/fixtures/gems)复核，两格边框中心在 (2197,805)、(2273,805)，半宽高约 41、61，原取 38、56 使底边和右边均漏检。修正后相邻两格仅悬停格成立，移到邻格撤销。头盔、裤子和双手剑运行实际 OCR，验证槽位、实读强度、目标行、明细和清除。按 [09 单枚宝石](highlight-gems.md)配置后运行以下测试。
+从[主手与副手等五张脱敏图](../test/fixtures/gems)复核，两格边框中心在 (2197,805)、(2273,805)，半宽高约 41、61，原取 38、56 使底边和右边均漏检。修正后相邻两格仅悬停格成立，移到邻格撤销。头盔、裤子和双手剑运行实际 OCR，验证槽位、实读强度、目标行、明细和清除。按 [09 单枚宝石](highlight-gems.md)配置后运行以下测试。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml -- adjacent_weapon_rims selected_socketables_do hovering_above_gems --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml -- adjacent_weapon_rims selected_socketables_do hovering_above_gems --include-ignored --test-threads=1 --nocapture
 ```
 ### 在原先漏读的位置复测
 

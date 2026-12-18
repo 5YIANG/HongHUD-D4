@@ -16,7 +16,7 @@
 | S12，含 [1QL9](https://www.d2core.com/d4/planner?bd=1QL9) | 2 | 16 | 缺字段 |
 | S8、S4、S1 | 6 | 6 | 缺字段 |
 
-[复核数据](../overlay_native/tests/consumables-11.json)记录公开编号、季号、修订、方案数和逐份一致的字段状态。新增记录没有公开更新时间时修订留空。旧目录仅保留键、图标号、名称的 SHA-256 前 16 位和说明中是否明确写明效力已失。
+[复核数据](../test/baselines/consumables-11.json)记录公开编号、季号、修订、方案数和逐份一致的字段状态。新增记录没有公开更新时间时修订留空。旧目录仅保留键、图标号、名称的 SHA-256 前 16 位和说明中是否明确写明效力已失。
 
 ## 反例
 
@@ -26,22 +26,22 @@
 
 ## 运行与复查
 
-[运行时](../overlay_native/src/consumables.rs)区分字段缺失或 null、空数组、未验证的非空数组和类型异常。对后两类保留原始输入，桌面标为部分导入，上一份完整缓存仍可用。未经证实不生成图标、数量、增益、持续时间或提醒。测试中的非空数组与异常对象为合成反例，不代表网站的真实结构。
+[运行时](../src/shared/build_data/consumables.rs)区分字段缺失或 null、空数组、未验证的非空数组和类型异常。对后两类保留原始输入，桌面标为部分导入，上一份完整缓存仍可用。未经证实不生成图标、数量、增益、持续时间或提醒。测试中的非空数组与异常对象为合成反例，不代表网站的真实结构。
 
 ```powershell
-node scripts/check-consumables.cjs
-node --test desktop_native/tests/consumables.test.cjs
-cargo test --offline --locked -j1 --manifest-path desktop_native/Cargo.toml consumables -- --test-threads=1
+node test/overlay/check-consumables.cjs
+node --test test/desktop/consumables.test.cjs
+cargo test --offline --locked -j1 --manifest-path src/desktop/Cargo.toml consumables -- --test-threads=1
 ```
 
 设置 `D4_IMPORT_REPLAY` 指向 01 样本目录，`D4_IMPORT_EXPORT` 指向桌面选择输出目录后，重新核对原 55 套。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path desktop_native/Cargo.toml public_plans_round_trip_through_desktop_selection -- --ignored --test-threads=1
-node scripts/check-consumables.cjs $env:D4_IMPORT_REPLAY $env:D4_IMPORT_EXPORT
+cargo test --offline --locked -j1 --manifest-path src/desktop/Cargo.toml public_plans_round_trip_through_desktop_selection -- --ignored --test-threads=1
+node test/overlay/check-consumables.cjs $env:D4_IMPORT_REPLAY $env:D4_IMPORT_EXPORT
 ```
 
-[复查脚本](../scripts/check-consumables.cjs)默认离线。另备 `playwright-core` 与 Chromium 后，`node scripts/check-consumables.cjs --public 1QL9` 可匿名核对该公开页及其旧目录，改用 `26dw` 可核对 S16 空数组。省略编号会逐一重读 29 个新增链接。修订、状态、目录或键发生变化时复核失败，应另立新样本。
+[复查脚本](../test/overlay/check-consumables.cjs)默认离线。另备 `playwright-core` 与 Chromium 后，`node test/overlay/check-consumables.cjs --public 1QL9` 可匿名核对该公开页及其旧目录，改用 `26dw` 可核对 S16 空数组。省略编号会逐一重读 29 个新增链接。修订、状态、目录或键发生变化时复核失败，应另立新样本。
 
 独立调试版桌面测试 29 项通过，6 项忽略。公开导入与 55 次选择另跑通过，Node 合成反例通过。新增 29 份通过公开网页采集，脚本另回读 1QL9 和 26dw。仍需取得真实非空配装，并与相同物品在背包、物品提示和生效状态中的画面对照。
 

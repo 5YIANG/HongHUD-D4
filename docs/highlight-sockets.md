@@ -25,56 +25,56 @@
 
 ## 复验
 
-[逐套证据](../overlay_native/tests/gear-09-source.jsonl) 每行按公开编号、变体、修订记录。装备数组依次为原始槽键、类型和孔内对象 ID。未指定插入物仅记槽键。护身符数组每项依次为物品 ID、词条 ID 列表、附加 ID、套装 ID，空对象记为 null。哈希覆盖两份可选目录，按字段名排序以忽略对象序列化顺序。文件不包含原始会话、作者正文或本机路径。
+[逐套证据](../test/baselines/gear-09-source.jsonl) 每行按公开编号、变体、修订记录。装备数组依次为原始槽键、类型和孔内对象 ID。未指定插入物仅记槽键。护身符数组每项依次为物品 ID、词条 ID 列表、附加 ID、套装 ID，空对象记为 null。哈希覆盖两份可选目录，按字段名排序以忽略对象序列化顺序。文件不包含原始会话、作者正文或本机路径。
 
-无外部样本时可直接执行 `node scripts/check-gear-sockets.cjs` 复算逐套数量与关键对照。常规 `gear_sockets::` 测试使用合成反例，覆盖同名双宝石、反序、缺半、混插、来源编号不符、未知宿主、重复目录及旧缓存。
+无外部样本时可直接执行 `node test/overlay/check-gear-sockets.cjs` 复算逐套数量与关键对照。常规 `gear_sockets::` 测试使用合成反例，覆盖同名双宝石、反序、缺半、混插、来源编号不符、未知宿主、重复目录及旧缓存。
 
 如有 01 原始采样目录，将 `D4_IMPORT_REPLAY` 指向其中含 `dirs.json` 的目录，并将 `D4_IMPORT_EXPORT` 指向单独的会话输出目录。在仓库根执行以下命令，依次核对目录、导入与发布、逐套导出和悬浮层读取。导出文件只用于本机复验。
 
 ```powershell
 $env:HONGHUD_PLANNER_FIXTURES = $env:D4_IMPORT_REPLAY
-node --test desktop_native/tests/read_build.test.cjs
-cargo test --offline --locked --manifest-path desktop_native/Cargo.toml -j 1 public_plans_round_trip -- --ignored --test-threads=1
-node scripts/check-gear-sockets.cjs $env:D4_IMPORT_EXPORT
-cargo test --release --offline --locked --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -j 1 gear_sockets:: -- --include-ignored --test-threads=1
+node --test test/desktop/read_build.test.cjs
+cargo test --offline --locked --manifest-path src/desktop/Cargo.toml -j 1 public_plans_round_trip -- --ignored --test-threads=1
+node test/overlay/check-gear-sockets.cjs $env:D4_IMPORT_EXPORT
+cargo test --release --offline --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -j 1 gear_sockets:: -- --include-ignored --test-threads=1
 ```
 
 本分支与职业目录合并后复验。Node 全部 44 项、桌面默认 25 项、公开方案往返 1 项和浮层 debug 插孔及跨会话 6 项通过。10 份方案载荷 98,464 至 365,646 字节。55 份会话复算与逐套证据一致，25GM 和 26b0 仍为部分导入。
 
 ## 赛季护身符轮盘
 
-2026-12-12，简中键鼠 2560×1440，赛季野蛮人。[原生 WGC](../overlay_native/tests/fixtures/talisman)采用相同的护身符页和多种悬停情况。页面依据「角色」字样和三处特征中至少两处确认，分别是被选中的护身符页签、轮盘顶部金色轮廓和右侧铜饰。背包双卡会挡住下方「护身符」文字，不以该行单独判定。仅露出选中页签时暂停提示，避免调起普通装备扫描。离页、方案切换、隐藏和职业冲突均撤销旧状态。
+2026-12-12，简中键鼠 2560×1440，赛季野蛮人。[原生 WGC](../test/fixtures/talisman)采用相同的护身符页和多种悬停情况。页面依据「角色」字样和三处特征中至少两处确认，分别是被选中的护身符页签、轮盘顶部金色轮廓和右侧铜饰。背包双卡会挡住下方「护身符」文字，不以该行单独判定。仅露出选中页签时暂停提示，避免调起普通装备扫描。离页、方案切换、隐藏和职业冲突均撤销旧状态。
 
 | 悬停画面 | 有依据的锁标 | 显示边界 |
 | --- | --- | --- |
-| [首页](../overlay_native/tests/fixtures/talisman/season-talisman.png)、[右上](../overlay_native/tests/fixtures/talisman/season-talisman-lock.png)、[顶部](../overlay_native/tests/fixtures/talisman/season-talisman-top.png)、[中央](../overlay_native/tests/fixtures/talisman/season-talisman-seal-clean.png) | 右上 (2266,415)、下方 (2088,712) 的锁梁和锁体均可见 | 金色短角标贴近锁外沿，不压图心。只计可见锁，不从绿色、金色边框推断其余位置的实物或激活状态 |
-| [背包双卡](../overlay_native/tests/fixtures/talisman/season-talisman-compare.png) | 两处锁均被全部或部分遮挡，零标记 | 显示“锁定与已装待核”。离屏检查原来两处标记都已撤销 |
-| [第六格长卡](../overlay_native/tests/fixtures/talisman/season-talisman-wide.png) | 两处 | 遮住轮盘顶部，核对页签和右沿 |
-| [第十格封印](../overlay_native/tests/fixtures/talisman/season-talisman-seals.png) | 仅右上 | 遮住页签和下锁，核对轮盘顶部和右沿 |
+| [首页](../test/fixtures/talisman/season-talisman.png)、[右上](../test/fixtures/talisman/season-talisman-lock.png)、[顶部](../test/fixtures/talisman/season-talisman-top.png)、[中央](../test/fixtures/talisman/season-talisman-seal-clean.png) | 右上 (2266,415)、下方 (2088,712) 的锁梁和锁体均可见 | 金色短角标贴近锁外沿，不压图心。只计可见锁，不从绿色、金色边框推断其余位置的实物或激活状态 |
+| [背包双卡](../test/fixtures/talisman/season-talisman-compare.png) | 两处锁均被全部或部分遮挡，零标记 | 显示“锁定与已装待核”。离屏检查原来两处标记都已撤销 |
+| [第六格长卡](../test/fixtures/talisman/season-talisman-wide.png) | 两处 | 遮住轮盘顶部，核对页签和右沿 |
+| [第十格封印](../test/fixtures/talisman/season-talisman-seals.png) | 仅右上 | 遮住页签和下锁，核对轮盘顶部和右沿 |
 
-[攻略摘要](../overlay_native/src/talisman.rs)仅在选择变更时从 `charm_target` 建立。封印与神符分列，神符按套装键汇总，非套装名称分列。25BM 第 5 套为先祖赫拉迪姆封印，攻略神符 6 枚包括狂战士炼狱 ×3、赛斯切隆怒火 ×2、焚炉。第 2 套的三个同图标名称不合并。55 套中 48 套有目标，7 套全空。共核对 48 个封印、270 枚神符。调换来源列表位置不会移动画面锁标，封印目录校验失败时神符仍可显示，缺少版本或有效目标时不沿用旧方案。本轮仅验两处锁形和这一种布局，未验其他锁位、缩放、手柄或永恒轮盘。
+[攻略摘要](../src/overlay/src/talisman.rs)仅在选择变更时从 `charm_target` 建立。封印与神符分列，神符按套装键汇总，非套装名称分列。25BM 第 5 套为先祖赫拉迪姆封印，攻略神符 6 枚包括狂战士炼狱 ×3、赛斯切隆怒火 ×2、焚炉。第 2 套的三个同图标名称不合并。55 套中 48 套有目标，7 套全空。共核对 48 个封印、270 枚神符。调换来源列表位置不会移动画面锁标，封印目录校验失败时神符仍可显示，缺少版本或有效目标时不沿用旧方案。本轮仅验两处锁形和这一种布局，未验其他锁位、缩放、手柄或永恒轮盘。
 
 将 `D4_IMPORT_EXPORT` 指向 55 份桌面会话，运行下列测试。独立调试副本轮盘专项 5 通过，其中包括离屏 Direct2D 复验。场景、反馈、IPC 常规测试 23 通过、2 忽略，桌面 34 通过、6 忽略。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- talisman --include-ignored --test-threads=1 --nocapture
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- scene:: feedback:: desktop_session:: --test-threads=1
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- talisman --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- scene:: feedback:: desktop_session:: --test-threads=1
 ```
 
 15 时 12 分原版检测实机记录。25BM 第 5 套从已装主手切至护身符时，装备行全部撤下，摘要显示攻略封印和三组神符，两把锁外各有一对角标。移到第九格，摘要保留，两处角标全撤。第六格整页提示意外消失，第十格转为 `equipment_unknown`，误报装备提示框读取失败。补入右侧铜饰后，主仓离屏复测首页、第九格、第六格、第十格，可见锁数依次为 2、0、2、1。仅剩页签和角色字样时隐藏。另验普通装备、佣兵、手柄背包与仓库、战争计划、回火不路由到本页。合入版轮盘专项 5 项和场景、反馈、会话 23 项通过。修后实机与逐卡读数另验。
 
 ### 逐卡实读与攻略对照
 
-2026-12-12，赛季野蛮人简中键鼠 2560×1440。下列帧在[逐卡回放](../overlay_native/src/talisman_card.rs)中使用 `CardLocator::find::<false>`、正式装备 OCR 模型和 `scan_lines`。每张裁卡只做一次识别，独立核对同卡标题、类别、强度和正文。只有居中的“已装备”条能确认已装。无该条的只称“卡面”，不凭左右次序推断。已装条、换行标题、强度、名单、件数或解锁行中任何一处被抹掉，原有图像签名都无法再通过。
+2026-12-12，赛季野蛮人简中键鼠 2560×1440。下列帧在[逐卡回放](../src/overlay/src/affix/talisman_card.rs)中使用 `CardLocator::find::<false>`、正式装备 OCR 模型和 `scan_lines`。每张裁卡只做一次识别，独立核对同卡标题、类别、强度和正文。只有居中的“已装备”条能确认已装。无该条的只称“卡面”，不凭左右次序推断。已装条、换行标题、强度、名单、件数或解锁行中任何一处被抹掉，原有图像签名都无法再通过。
 
 | 原生脱敏截图 | 卡面 | 标有已装备 |
 | --- | --- | --- |
-| [顶部](../overlay_native/tests/fixtures/talisman/season-talisman-top.png) | 单卡 | 屠戮之斐尔，734，套装 3/3 |
-| [神符对比](../overlay_native/tests/fixtures/talisman/season-talisman-compare.png) | 掌控之斐尔，441，套装 0/2 | 屠戮之弗巴，395，套装 3/3 |
-| [背包遮挡](../overlay_native/tests/fixtures/talisman/season-talisman-bag.png) | 掌控之斐尔，441，套装 0/2 | 左卡缺边，撤销 |
-| [长卡对比](../overlay_native/tests/fixtures/talisman/season-talisman-wide.png) | 生存之秘络，654，套装 0/3 | 屠戮之弗巴，395，套装 3/3 |
-| [中央](../overlay_native/tests/fixtures/talisman/season-talisman-seal-clean.png) | 单卡 | 灭绝之抗性赫拉迪姆封印，548，解锁 4 槽 |
-| [封印对比](../overlay_native/tests/fixtures/talisman/season-talisman-seals.png) | 专精之娴熟赫拉迪姆封印，423，解锁 4 槽 | 灭绝之抗性赫拉迪姆封印，548，解锁 4 槽 |
+| [顶部](../test/fixtures/talisman/season-talisman-top.png) | 单卡 | 屠戮之斐尔，734，套装 3/3 |
+| [神符对比](../test/fixtures/talisman/season-talisman-compare.png) | 掌控之斐尔，441，套装 0/2 | 屠戮之弗巴，395，套装 3/3 |
+| [背包遮挡](../test/fixtures/talisman/season-talisman-bag.png) | 掌控之斐尔，441，套装 0/2 | 左卡缺边，撤销 |
+| [长卡对比](../test/fixtures/talisman/season-talisman-wide.png) | 生存之秘络，654，套装 0/3 | 屠戮之弗巴，395，套装 3/3 |
+| [中央](../test/fixtures/talisman/season-talisman-seal-clean.png) | 单卡 | 灭绝之抗性赫拉迪姆封印，548，解锁 4 槽 |
+| [封印对比](../test/fixtures/talisman/season-talisman-seals.png) | 专精之娴熟赫拉迪姆封印，423，解锁 4 槽 | 灭绝之抗性赫拉迪姆封印，548，解锁 4 槽 |
 
 九次卡面实读逐一对照 48 份有效方案，另 7 份无目标。25BM 第 5 套在九张裁卡上均为零标记。25Ks 第 4 套、25xA 第 1 套、25xz 第 1 套仅封印类别行各亮一次。普通与任务稀有封印目录键不同，显示名及槽数相同，故只称“攻略同类”。件数和解锁槽数按卡片原文显示，不推断套装效果、剩余可用槽或实际占用。
 
@@ -83,12 +83,12 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bi
 设置 `D4_IMPORT_EXPORT` 为 55 份含护身符目录的桌面会话，准备模型和测试程序同目录的 `onnxruntime.dll` 后运行。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml talisman -- --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml talisman -- --include-ignored --test-threads=1 --nocapture
 ```
 
 #### 从背包切换到轮盘
 
-[两次实机逐侧记录](../overlay_native/tests/talisman-09-live.jsonl)保留扫描序号、光标、裁框、识别耗时、是否整张重读、错误和实际绘制提交。序号在每次启动时重置。计时起点同 02。卡片内容和锁位由现场画面核对，日志里的 `rows` 只表示攻略命中标记数。单卡的 `card=0` 是主读卡，是否已装以游戏文字为准。两次均使用 25BM 第 5 套。首次在轮盘页启动，职业被遮挡，复测时从城镇进入，状态文件确认野蛮人。
+[两次实机逐侧记录](../test/baselines/talisman-09-live.jsonl)保留扫描序号、光标、裁框、识别耗时、是否整张重读、错误和实际绘制提交。序号在每次启动时重置。计时起点同 02。卡片内容和锁位由现场画面核对，日志里的 `rows` 只表示攻略命中标记数。单卡的 `card=0` 是主读卡，是否已装以游戏文字为准。两次均使用 25BM 第 5 套。首次在轮盘页启动，职业被遮挡，复测时从城镇进入，状态文件确认野蛮人。
 
 首次第九格两次都能看到标题和件数，却各重试一次仍无法读出。实机右框 (1687,168,570,1058) 把成员箭头识别成了 28×21 的独立文字框。现在排除窄图标，同时要求名单完整，缺任一成员仍拒读。九次套装卡扫描都曾在按装备缩小识别后回退。改成轮盘与符文卡直接识别完整裁框，沿用单个工作线程、过期取消和签名校验。补跑首次三对实机裁框各两侧。换变体取消队列中的旧目标，空轮盘无卡时不发起识别。
 
@@ -106,13 +106,13 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml tali
 
 ## 魔法和稀有神符
 
-在简中键鼠轮盘，短卡的顶边和左侧长卡相差很大。和谐神符的[脱敏回放](../overlay_native/tests/fixtures/talisman/season-talisman-blue.png)在 384 行定位网格中，顶边相差 67 行，底边只差 22 行，普通配对上限 24 行。仅在轮盘普通定位返回单卡时，复用同一帧边轨候选，验证相邻间距、纵向重合、底边、唯一已装横幅和鼠标位置。未增加第二遍扫边。魔法及稀有神符须读齐本栏标题、品质和唯一物品强度，任一证据被挡即撤销。它们没有套装成员表，不能沿用套装的同名标记。
+在简中键鼠轮盘，短卡的顶边和左侧长卡相差很大。和谐神符的[脱敏回放](../test/fixtures/talisman/season-talisman-blue.png)在 384 行定位网格中，顶边相差 67 行，底边只差 22 行，普通配对上限 24 行。仅在轮盘普通定位返回单卡时，复用同一帧边轨候选，验证相邻间距、纵向重合、底边、唯一已装横幅和鼠标位置。未增加第二遍扫边。魔法及稀有神符须读齐本栏标题、品质和唯一物品强度，任一证据被挡即撤销。它们没有套装成员表，不能沿用套装的同名标记。
 
-11 张图含 2 张无卡，14 侧加 8 个按实机位置重裁的框各对照 48 套有护身符的方案。故意加入同名目标也不亮普通神符。缺标题、错品质、跨栏、截断与范围强度均拒绝。切方案和返回空轮盘后不保留旧卡。[黄色神符](../overlay_native/tests/fixtures/talisman/season-talisman-yellow.png)和[已装神符](../overlay_native/tests/fixtures/talisman/season-talisman-bronze.png)均用相同识别线程和图像校验。复算命令同上。
+11 张图含 2 张无卡，14 侧加 8 个按实机位置重裁的框各对照 48 套有护身符的方案。故意加入同名目标也不亮普通神符。缺标题、错品质、跨栏、截断与范围强度均拒绝。切方案和返回空轮盘后不保留旧卡。[黄色神符](../test/fixtures/talisman/season-talisman-yellow.png)和[已装神符](../test/fixtures/talisman/season-talisman-bronze.png)均用相同识别线程和图像校验。复算命令同上。
 
 ### 赛季实机回访
 
-2026-12-12，25BM 第 5 套，2560×1440。实机从装备空格切入，现场核内容和遮挡，[逐侧耗时与零行记录](../overlay_native/tests/talisman-09-plain.jsonl)在序号 1–9。单卡只记一次。
+2026-12-12，25BM 第 5 套，2560×1440。实机从装备空格切入，现场核内容和遮挡，[逐侧耗时与零行记录](../test/baselines/talisman-09-plain.jsonl)在序号 1–9。单卡只记一次。
 
 | 位置 | 焦点及对照 | 动作到提交，ms | 可见锁的角标数 |
 | --- | --- | --- | ---: |

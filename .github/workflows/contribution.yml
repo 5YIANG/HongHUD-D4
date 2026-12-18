@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -30,22 +30,26 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Locate x64 Windows SDK tools
+        shell: pwsh
+        run: ./scripts/build/Set-WindowsSdkPath.ps1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
       - name: Desktop and script tests
         shell: pwsh
         run: |
-          $tests = Get-ChildItem desktop_native/tests/*.test.cjs,scripts/*.test.cjs
+          $tests = Get-ChildItem test -Recurse -File -Filter '*.test.cjs'
           if (!$tests) { throw 'No Node.js tests found' }
           node --test $tests.FullName
+      - name: Verify panel resources
+        run: node scripts/assets/panel-assets.mjs --check
       - name: Desktop Rust tests
-        run: cargo test --locked --manifest-path desktop_native/Cargo.toml
+        run: cargo test --locked --manifest-path src/desktop/Cargo.toml
       - name: Check overlay test targets
-        run: cargo check --locked --tests --manifest-path overlay_native/Cargo.toml
+        run: cargo check --locked --tests --manifest-path src/overlay/Cargo.toml
       - name: Run overlay matcher tests
-        run: cargo test --locked --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- matcher::tests
+        run: cargo test --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- matcher::tests

@@ -1,0 +1,91 @@
+:root {
+  --text: "HudText", "DengXian", "Microsoft YaHei UI", sans-serif;
+  --serif: "HudTitle", "Noto Serif SC", "SimSun", serif;
+}
+body,
+select,
+input,
+button,
+.gear small,
+#tip .inner .term,
+#tip .inner .stat,
+#tip .inner .adjust button,
+#tip .inner .technical,
+#tip .inner .modDetail,
+.adjust,
+.sourceBox,
+.tools input,
+.track,
+#index small,
+#context,
+#plan select,
+#plan input,
+#tip .inner .range {
+  font-family: var(--text);
+}
+#tip .inner,
+h1,
+h2,
+h3,
+#classes button,
+#sections button,
+#plan .tabs button {
+  font-synthesis: none;
+}
+#tip .inner {
+  font-weight: 400;
+  line-height: 1.32;
+}
+#tip .inner .flavor {
+  font:
+    500 0.94em/1.32 "HudLore",
+    var(--serif);
+  color: #b3aaa0;
+}
+#tip .inner h2,
+#tip .inner h3,
+#tip.node .type,
+.gear strong,
+.side h3 {
+  font-family: var(--serif);
+  font-weight: 900;
+}
+#tip .inner h2 {
+  letter-spacing: 0;
+}
+#tip .inner .stat b,
+#tip .inner em,
+.attributes b,
+#score b,
+#map .spot span {
+  font-family: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.role4 .rolePowers {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+}
+.role4 .rolePower {
+  padding: 5px 1px;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.role4 .rolePower img {
+  height: 31px;
+  width: 31px;
+}
+:is(.role6, .role7) .rolePower {
+  padding: 5px;
+  gap: 2px;
+}
+:is(.role6, .role7) .rolePower img {
+  width: 50px;
+  height: 50px;
+}
+:is(.role4, .role6, .role7) .rolePower img {
+  filter: drop-shadow(0 2px 3px black);
+}
+.role7 .rolePower img {
+  transform: scale(1.18);
+}

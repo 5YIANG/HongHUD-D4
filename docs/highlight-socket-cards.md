@@ -12,7 +12,7 @@
 
 主方案为 [25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5)，另将“点力量”和“物理伤害增倍”设为个人核心，验证重复词不会串入。下表中的“焦点 / 对照”按扫描器顺序列出。分数是原有普通目标命中，个人核心另计。
 
-| [装备图](../overlay_native/tests/fixtures/equipment)，光标 x | 普通目标命中 | 插槽证据 |
+| [装备图](../test/fixtures/equipment)，光标 x | 普通目标命中 | 插槽证据 |
 | --- | --- | --- |
 | helm-combo，1871 | 2/5，1/5 | 右侧焦点无标记。左已装为标题 1、条件 2、效果 2、溢出 1。主宰的威能三行和力量独立保留 |
 | helm-equipped，1992 | 1/5 | 同一实物单卡六行，标题 y618，溢出 y772。实读 24% 与目录基础 2% 分开 |
@@ -30,7 +30,7 @@
 将 `D4_IMPORT_EXPORT` 指向含 `gearSockets` 的 55 份桌面会话，准备打包用的 `onnxruntime.dll` 于测试程序同目录，保留仓库内的 OCR 模型和上述六张装备图。仓库根目录执行
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml -- affix::sockets:: affix::gems:: gear_runes:: gear_sockets:: compact_f8_keeps --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml -- affix::sockets:: affix::gems:: gear_runes:: gear_sockets:: compact_f8_keeps --include-ignored --test-threads=1 --nocapture
 ```
 
 本次隔离 debug 测试 14 项通过。包含 55 套来源、识别单测、正式连续回放和 DirectWrite 排版。排版单独构造两组长说明，核验 1440p 双卡外可容纳全部内容。实测范围限于装备卡，未验证实际绘制后的游戏画面或发布版延迟。独立物品列表、镶嵌预览、其他分辨率与图心、空孔和锁孔、护身符界面仍需各自验证。未用 02 保留图调参。
@@ -39,18 +39,18 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml -- a
 
 ## 赛季背包单卡、双卡和回看
 
-2026-12-12 14 时 56 分，赛季独狼野蛮人，简中键鼠 2560×1440，25BM 第 5 套。使用 `6182068` 的装备与符文路径，新进程单独记录。按[预先标注的顺序和行中心](../overlay_native/tests/equipment-08-sockets.json)从空格看第三格头盔、已装头盔、已装手套、传奇胸甲、稀有胸甲、再看第三格头盔，回到空格关页。实机停留数秒，不是快速掠过测试。
+2026-12-12 14 时 56 分，赛季独狼野蛮人，简中键鼠 2560×1440，25BM 第 5 套。使用 `6182068` 的装备与符文路径，新进程单独记录。按[预先标注的顺序和行中心](../test/baselines/equipment-08-sockets.json)从空格看第三格头盔、已装头盔、已装手套、传奇胸甲、稀有胸甲、再看第三格头盔，回到空格关页。实机停留数秒，不是快速掠过测试。
 
-- [实机记录](../overlay_native/tests/equipment-08-sockets-rail.jsonl)中 10 侧，1 侧稀有胸甲明确零行。27 行标题、刻印和词条全部命中。已装 789 的策尔加尔在三次展示中均为标题 1、条件 2、效果 2、溢出 1，共 18/18。其他 7 侧明确为零，右侧“插槽 (2)”没有误亮。单卡 F8 在 (1061,273)，310×415，不挡装备，分开显示实读 24% 和目录基础 2%，套装激活未知。换到手套时收起。
+- [实机记录](../test/baselines/equipment-08-sockets-rail.jsonl)中 10 侧，1 侧稀有胸甲明确零行。27 行标题、刻印和词条全部命中。已装 789 的策尔加尔在三次展示中均为标题 1、条件 2、效果 2、溢出 1，共 18/18。其他 7 侧明确为零，右侧“插槽 (2)”没有误亮。单卡 F8 在 (1061,273)，310×415，不挡装备，分开显示实读 24% 和目录基础 2%，套装激活未知。换到手套时收起。
 - **本轮整体失败**。手套首次 351.572 ms 正确提交两行。指针停在 (1992,412) 时先隐藏，约 1472.624 ms 重新成为候选，1708.064 ms 重复提交两行。两次顶底边范围不同，行中心仍是约 474、510。额外两行和同次悬停撤销均计错。没有观察到换物后沿用原符文。
 - 首双卡焦点、已装分别 461.785、580.374 ms，2/2 超 300 ms。后续 7 个应亮侧首次完整提交 P50 / P95 为 458.261 / 541.448 ms，7/7 超 300 ms。另有 1 个零行侧 385.512 ms。含首次时，焦点正例 5 个 P50 / P95 为 446.845 / 502.576 ms，已装 4 个为 512.821 / 580.374 ms。首可读到提交的 P95 分别 240.230、306.865 ms。以上为悬停到程序提交，未计显示器呈现。此轮没有在途取消，不能用旧卡中断实验替代。
-- [计分脚本](../scripts/check-equipment-browse.cjs)把插槽行与原行分开。检查种类、位置、卡片归属、与其他行重复、换格旧提交和撤销。旧日志缺少字段时无法证明零行。测试 39 项通过，历史排序、铁匠和初读回放仍通过。
+- [计分脚本](../test/overlay/check-equipment-browse.cjs)把插槽行与原行分开。检查种类、位置、卡片归属、与其他行重复、换格旧提交和撤销。旧日志缺少字段时无法证明零行。测试 39 项通过，历史排序、铁匠和初读回放仍通过。
 
 ```powershell
-node --test scripts/check-equipment-browse.test.cjs
-node scripts/check-equipment-browse.cjs overlay_native/tests/equipment-09-eternal.jsonl overlay_native/tests/equipment-09-eternal.json
+node --test test/overlay/check-equipment-browse.test.cjs
+node test/overlay/check-equipment-browse.cjs test/baselines/equipment-09-eternal.jsonl test/baselines/equipment-09-eternal.json
 # 以下应返回 1，第四次悬停消失并多提交一次
-node scripts/check-equipment-browse.cjs overlay_native/tests/equipment-08-sockets-rail.jsonl overlay_native/tests/equipment-08-sockets.json
+node test/overlay/check-equipment-browse.cjs test/baselines/equipment-08-sockets-rail.jsonl test/baselines/equipment-08-sockets.json
 ```
 
 ## 赛季手套悬停时的闪烁
@@ -60,27 +60,27 @@ node scripts/check-equipment-browse.cjs overlay_native/tests/equipment-08-socket
 同一手套另采 24 帧 WGC，前 5 帧含卡身，其余只保留标题、稀有度、强度。以正式 CPU OCR 在首次扫描裁框上的字框复算，旧灰度采样在 276 对里误拒 14 对。名称下的青色光效改变字边亮度，网格差最高 218，超出原阈值 192。检查到「赫拉迪姆」和「传奇」且标题同时具备橙字和青底后，只对名称框逐像素核对扣除蓝色背景分量的红色笔画。稀有度、强度、词条、宝石、同位置换物与异步结果过期判断不变，没有增加宽限帧和 OCR 次数。
 
 - 24 帧成对双向验证，原先 28/552 次误撤，修正后 0/552 次。逐一遮挡整字、9×18 局部笔画、强度首位、稀有度首字，共 2,304 次均拒绝沿用。此批复算使用另采帧，未保存首次闪烁时的原始游戏视频。
-- 仓内仅保留两张 260×156 原像素裁片（来源第 4 与第 13 帧，屏幕左上 1420,264），无角色名。常规测试 `horadric_glove_keeps_its_rows_through_a_glow_change_but_revokes_on_replacement` 使用实机时序和边框变化，断言旧灰度失败、同卡不重开、标题和强度被覆盖即撤亮。可用 `cargo test --release --offline --locked --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay horadric_glove` 复跑。
+- 仓内仅保留两张 260×156 原像素裁片（来源第 4 与第 13 帧，屏幕左上 1420,264），无角色名。常规测试 `horadric_glove_keeps_its_rows_through_a_glow_change_but_revokes_on_replacement` 使用实机时序和边框变化，断言旧灰度失败、同卡不重开、标题和强度被覆盖即撤亮。可用 `cargo test --release --offline --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay horadric_glove` 复跑。
 
-15 时 07 分使用修复后的 release、相同角色和标注顺序[再次实测](../overlay_native/tests/equipment-08-sockets-fixed.jsonl)。本轮不开 F8。手套停留 10,898.698 ms，390.412 ms 提交两行，未再次提交或撤亮。首个头盔双卡、单卡、两件胸甲和回看的亮行均符合标注。10 侧原行 27/27、符文 18/18，1 侧原行和 7 侧符文明确为零，漏亮、额外行、超时均为零。计分测试 39 项通过。
+15 时 07 分使用修复后的 release、相同角色和标注顺序[再次实测](../test/baselines/equipment-08-sockets-fixed.jsonl)。本轮不开 F8。手套停留 10,898.698 ms，390.412 ms 提交两行，未再次提交或撤亮。首个头盔双卡、单卡、两件胸甲和回看的亮行均符合标注。10 侧原行 27/27、符文 18/18，1 侧原行和 7 侧符文明确为零，漏亮、额外行、超时均为零。计分测试 39 项通过。
 
 首双卡分别为 387.101、500.353 ms。后 7 个应亮侧 P50 / P95 为 447.779 / 501.779 ms，零行耗时 376.399 ms。9/9 个应亮侧超过 300 ms。全程焦点 5 个应亮侧首可读至提交 P50 / P95 为 168.221 / 212.395 ms，已装 4 个为 234.245 / 268.679 ms。这次修复针对误撤，单轮波动不能证明加速。按相同步骤复算，新日志应返回 0，旧日志仍返回 1。
 
 ```powershell
-node scripts/check-equipment-browse.cjs overlay_native/tests/equipment-08-sockets-fixed.jsonl overlay_native/tests/equipment-08-sockets.json
+node test/overlay/check-equipment-browse.cjs test/baselines/equipment-08-sockets-fixed.jsonl test/baselines/equipment-08-sockets.json
 ```
 
 ## F8 详情按卡片区分
 
-简中键鼠 2560×1440，25BM 第 5 套，正式 CPU OCR 与 Windows Direct2D 离屏回放。单枚宝石或符文没有个人核心词条，原先也会显示“双线核心 单线推荐”，且顶栏重复物品、数量与用途。[F8 详情](../overlay_native/src/overlay.rs)现在分别使用“宝石对照”和“符文对照”。成功展开后顶栏保留收起键和当前方案，收起后恢复原摘要。单独一张装备卡使用“装备对照”，插孔组写“本件”，不凭焦点位置推断已穿戴。两张装备仍分“焦点”和“已装”，读出词条才显示线型说明。
+简中键鼠 2560×1440，25BM 第 5 套，正式 CPU OCR 与 Windows Direct2D 离屏回放。单枚宝石或符文没有个人核心词条，原先也会显示“双线核心 单线推荐”，且顶栏重复物品、数量与用途。[F8 详情](../src/overlay/src/overlay.rs)现在分别使用“宝石对照”和“符文对照”。成功展开后顶栏保留收起键和当前方案，收起后恢复原摘要。单独一张装备卡使用“装备对照”，插孔组写“本件”，不凭焦点位置推断已穿戴。两张装备仍分“焦点”和“已装”，读出词条才显示线型说明。
 
-- [红、黄、紫三张宝石卡](../overlay_native/tests/fixtures/gems)与[莫尼、雅克斯、兹克](highlight-loose-runes.md)共 19 条详情，展开后顶栏重复由 6/6 降为 0/6。强制遮满可用空间时六张均回到物品摘要，另报未展示 3 或 4 条。1024×576 人工窄窗用 DirectWrite 核对紫宝石、莫尼和兹克的全部 UTF-16 字符，无裁切。
+- [红、黄、紫三张宝石卡](../test/fixtures/gems)与[莫尼、雅克斯、兹克](highlight-loose-runes.md)共 19 条详情，展开后顶栏重复由 6/6 降为 0/6。强制遮满可用空间时六张均回到物品摘要，另报未展示 3 或 4 条。1024×576 人工窄窗用 DirectWrite 核对紫宝石、莫尼和兹克的全部 UTF-16 字符，无裁切。
 - 单卡检查镶嵌物页上方的头盔、裤子、双手剑，加永恒裤子。双卡检查头盔和双红宝石裤子。加入双手剑完整条件和效果后，六组装备共 105 条详情。双手剑的 305×377 面板同时保留实读持续 10 秒、目录基础持续 5 秒与冷却 1 秒。12 个面板合计 124 条均装下，任一卡与详情框均无交叠。这里统计分组前的文字条目，不用于推算识别准确率。
 - 另回放[轮盘](highlight-sockets.md)空闲、双封印、两套装双卡与蓝黄双卡六帧。沿用独立顶栏和可见锁数，无 F8 装备详情，也无单行省略。未改识别、焦点或快捷键。
 
 ### 实机打开和换物
 
-[赛季 25BM 第 5 套同次记录](../overlay_native/tests/socket-09-sword.jsonl)按第 1、3、4、5 张的顺序分别展开 F8。诊断 single_detail 报告四次 overlap 均为 false，矩形按原屏像素 x、y、宽、高列出。
+[赛季 25BM 第 5 套同次记录](../test/baselines/socket-09-sword.jsonl)按第 1、3、4、5 张的顺序分别展开 F8。诊断 single_detail 报告四次 overlap 均为 false，矩形按原屏像素 x、y、宽、高列出。
 
 | 卡片 | F8 框 | 现场核对 |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ node scripts/check-equipment-browse.cjs overlay_native/tests/equipment-08-socket
 复核排版与既有面板回归可沿用 09 的 `D4_IMPORT_EXPORT` 和测试用 ORT。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- loose_f8 compact_f8 feedback::tests:: talisman::tests:: offscreen_smith_feedback --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- loose_f8 compact_f8 feedback::tests:: talisman::tests:: offscreen_smith_feedback --include-ignored --test-threads=1 --nocapture
 ```
 
 ### 已装卡明示的空插槽
@@ -103,10 +103,10 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bi
 
 | 前台顺序与实图 | F8 攻略目标 | 实读空孔 | 装备命中 |
 | --- | --- | ---: | ---: |
-| [已装八重神像](../overlay_native/tests/fixtures/gems/we-ring.png) | 戒指一 巨型红宝石 +2,625 点火焰抗性 | 1 | 1/5 |
+| [已装八重神像](../test/fixtures/gems/we-ring.png) | 戒指一 巨型红宝石 +2,625 点火焰抗性 | 1 | 1/5 |
 | 同一戒指，Alt 切戒指二 | 巨型头骨宝石 +2,625 点物理抗性 | 1 | 1/5 |
-| [摩洛克的跳动之焰](../overlay_native/tests/fixtures/gems/we-amulet.png) | 巨型黄宝石 +2,625 点闪电抗性 | 1 | 2/5 |
-| [李奥瑞克的王冠](../overlay_native/tests/fixtures/gems/we-leoric.png) | 巨型蓝宝石 +90 点意力 ×2 | 2 | 3/5 |
+| [摩洛克的跳动之焰](../test/fixtures/gems/we-amulet.png) | 巨型黄宝石 +2,625 点闪电抗性 | 1 | 2/5 |
+| [李奥瑞克的王冠](../test/fixtures/gems/we-leoric.png) | 巨型蓝宝石 +90 点意力 ×2 | 2 | 3/5 |
 | 头盔不动，换第 1 套 | 策尔 + 加尔 | 2 | 3/4 |
 
 Alt 更换目标时详情同步更新，换物和换变体后自动收起，再开 F8 时没有旧目标。只悬停和切攻略，未镶嵌或换装。未覆盖一个空孔加一个已装、其他分辨率、真实锁孔和手柄。生成样本只保留卡片区域。

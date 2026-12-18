@@ -1,6 +1,6 @@
 # 活动态抓屏与装备 OCR 实测
 
-> **历史测量。** 本文保留早期调度和 25CQ 的对照数据。当前[采样实现](../overlay_native/src/capture.rs)还区分悬停等待、确认与战争计划退避，后续测量见[装备性能记录](highlight-equipment-performance.md)。
+> **历史测量。** 本文保留早期调度和 25CQ 的对照数据。当前[采样实现](../src/overlay/src/capture.rs)还区分悬停等待、确认与战争计划退避，后续测量见[装备性能记录](highlight-equipment-performance.md)。
 
 ## 抓屏节奏
 
@@ -29,8 +29,8 @@ Intel Core i7-14650HX，Windows x64 GNU release，ONNX Runtime 1.32.0。改动�
 
 ## 复现
 
-在指定的 MinGW 环境中，将随产品打包的 `onnxruntime.dll` 放到 `overlay_native/target/release/deps`。每轮设置 `D4_PERF_LOG` 并执行以下回放。每个进程为上述四个阶段各记录两个样本，因此窗口的 p50 和 p95 分别对应较小和较大的样本值。汇总所有窗口后取最近秩百分位。
+在指定的 MinGW 环境中，将随产品打包的 `onnxruntime.dll` 放到 `src/overlay/target/release/deps`。每轮设置 `D4_PERF_LOG` 并执行以下回放。每个进程为上述四个阶段各记录两个样本，因此窗口的 p50 和 p95 分别对应较小和较大的样本值。汇总所有窗口后取最近秩百分位。
 
 ```powershell
-cargo test --offline --locked --release --manifest-path overlay_native/Cargo.toml equipment_replay::both_25cq_screens_highlight_matching_affixes -- --ignored --exact --nocapture
+cargo test --offline --locked --release --manifest-path src/overlay/Cargo.toml equipment_replay::both_25cq_screens_highlight_matching_affixes -- --ignored --exact --nocapture
 ```

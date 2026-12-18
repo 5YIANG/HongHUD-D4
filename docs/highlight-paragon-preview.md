@@ -1,16 +1,16 @@
 # 12 巅峰盘与血怒预览回放
 
-2026-12-12，在 07 提交 `8156a50` 的隔离快照验证。[25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5)“开荒《旋风斩》”修订 `1797043679434`，野蛮人。保留[最小会话](../overlay_native/tests/fixtures/paragon/25bm-v5.json)的完整职业盘目录、五盘及源序号 5。夹具只含这一套，故其本地数组下标为 0。
+2026-12-12，在 07 提交 `8156a50` 的隔离快照验证。[25BM 第 5 套](https://www.d2core.com/d4/planner?bd=25BM&var=5)“开荒《旋风斩》”修订 `1797043679434`，野蛮人。保留[最小会话](../test/fixtures/paragon/25bm-v5.json)的完整职业盘目录、五盘及源序号 5。夹具只含这一套，故其本地数组下标为 0。
 
 ## 三项回放
 
-- [根盘](../overlay_native/tests/fixtures/paragon/root.jpg)和[血怒预览](../overlay_native/tests/fixtures/paragon/blood-rage.jpg)分别得到 32、65 个标记，后台与同步解算逐项相同。旧快照中开荒是第 2 套，五盘的目录格、选点集合、旋转和接门均与本次一致，前两盘雕文与等级一致。第三盘雕文名不同，未用它验证雕文。固定根盘图切到当前第 1 套，第二盘换成另一张盘，根盘回放不能得到正例。04 未保存具体输入路径，不能判定当时用的是哪张图。07 基线配对正确时已通过此项。
-- [移动后的血怒预览](../overlay_native/tests/fixtures/paragon/blood-rage-pan.jpg)有 65 个子盘目标及 16 个可见父盘目标。第 10 帧的单侧盘边线延续到提示卡外，却被当成卡片页脚，把遮挡下沿多算了 91 像素，漏掉下方接门。改为排除从任意一侧延伸的盘边线，仍遮住真实卡片页脚及其正文。25 帧回放含光照变化、平移、反向、多帧提示卡和全遮挡。无意外丢帧，完全遮挡时零标记，随后首帧恢复。
+- [根盘](../test/fixtures/paragon/root.jpg)和[血怒预览](../test/fixtures/paragon/blood-rage.jpg)分别得到 32、65 个标记，后台与同步解算逐项相同。旧快照中开荒是第 2 套，五盘的目录格、选点集合、旋转和接门均与本次一致，前两盘雕文与等级一致。第三盘雕文名不同，未用它验证雕文。固定根盘图切到当前第 1 套，第二盘换成另一张盘，根盘回放不能得到正例。04 未保存具体输入路径，不能判定当时用的是哪张图。07 基线配对正确时已通过此项。
+- [移动后的血怒预览](../test/fixtures/paragon/blood-rage-pan.jpg)有 65 个子盘目标及 16 个可见父盘目标。第 10 帧的单侧盘边线延续到提示卡外，却被当成卡片页脚，把遮挡下沿多算了 91 像素，漏掉下方接门。改为排除从任意一侧延伸的盘边线，仍遮住真实卡片页脚及其正文。25 帧回放含光照变化、平移、反向、多帧提示卡和全遮挡。无意外丢帧，完全遮挡时零标记，随后首帧恢复。
 - 两张预览截图切换时，格距取横纵平均、原点仍固定在左上角，会把差值累积到远端接门。方格拟合现保留盘中心。原版首个越界误差 3.000711 px，修正后两图接门误差分别为 1.78 / 1.83 和 2.50 / 2.53 px。保留 3 px 上限，预览盘旋转 90 度后旧子盘标记撤销。
 
 ## 复查
 
-按 [02 编译环境](highlight-baseline.md)执行 [node scripts/check-paragon-replay.cjs](../scripts/check-paragon-replay.cjs)。隔离版悬浮层 release 常规测试 146 通过、17 忽略。完整导入会话和最小夹具各跑上述三项，均 3/3 通过。保留原图尺寸和既有测试判据，未提供本轮实机帧时间。截图为历史游戏帧，拖动与旋转在其上离线模拟。本项未核验当前实机角色的学习进度、选盘、技能栏、洗点或全职业巅峰盘。
+按 [02 编译环境](highlight-baseline.md)执行 [node test/integration/check-paragon-replay.cjs](../test/integration/check-paragon-replay.cjs)。隔离版悬浮层 release 常规测试 146 通过、17 忽略。完整导入会话和最小夹具各跑上述三项，均 3/3 通过。保留原图尺寸和既有测试判据，未提供本轮实机帧时间。截图为历史游戏帧，拖动与旋转在其上离线模拟。本项未核验当前实机角色的学习进度、选盘、技能栏、洗点或全职业巅峰盘。
 
 本分支按原脚本复验 3/3。根盘和预览的后台计算交付分别为 16.59 和 13.90 ms，主循环调用耗时分别为 1.97 和 3.00 ms。接门误差仍为 1.78、1.83、2.50 和 2.53 像素。release 常规 203 项通过、48 项忽略。
 
@@ -18,11 +18,11 @@
 
 2026-12-12 14 时 19 分，永恒野蛮人、简中键鼠、2560×1440、25BM 第 5 套。切回前台后打开能力页，首次职业未知，状态为 waiting_paragon_class，未在巅峰盘猜测。回角色装备页确认职业后再回来，缩小到起始盘部分可见，状态 paragon_locked，雕文位置显示「利用 Lv.150」。此时未读取角色的实际雕文等级。为避免误认，改为「目标·利用 150级」，来源缺少等级时只给出攻略目标名。未更动点数、雕文、盘序或旋转。
 
-[脱敏实机局部](../overlay_native/tests/fixtures/paragon/eternal-zoom.png)保持原尺寸。运行 `cargo test --offline --locked --manifest-path overlay_native/Cargo.toml -- eternal_zoom guide_marks_stay` 两项均通过。按未知职业、已确认、再失效的顺序测试，得到零标记、29 处可见、零标记。唯一雕文在 (2277.01,433.68)，与实机落点 (2276,434) 相差约 1.05 像素。该样本只证明这一缩放档的目标位置及来源，当前佩戴与否、实际等级和全程拖动仍待核对。
+[脱敏实机局部](../test/fixtures/paragon/eternal-zoom.png)保持原尺寸。运行 `cargo test --offline --locked --manifest-path src/overlay/Cargo.toml -- eternal_zoom guide_marks_stay` 两项均通过。按未知职业、已确认、再失效的顺序测试，得到零标记、29 处可见、零标记。唯一雕文在 (2277.01,433.68)，与实机落点 (2276,434) 相差约 1.05 像素。该样本只证明这一缩放档的目标位置及来源，当前佩戴与否、实际等级和全程拖动仍待核对。
 
 ## 接门与雕文文字避让
 
-同一永恒野蛮人和配装，原生画面 2560 × 1440。旧绘制把接门和雕文文字统一放在落点下方。[起始盘居中图](../overlay_native/tests/fixtures/paragon/eternal-paragon-center.png)还原出的接门中心为 (2093.66,662.86)，雕文中心为 (2093.66,832.54)。旧文字框分别与下一排两个目标圈相交。之前的 [29 处局部图](../overlay_native/tests/fixtures/paragon/eternal-zoom.png)也有两个目标圈被雕文文字框覆盖。
+同一永恒野蛮人和配装，原生画面 2560 × 1440。旧绘制把接门和雕文文字统一放在落点下方。[起始盘居中图](../test/fixtures/paragon/eternal-paragon-center.png)还原出的接门中心为 (2093.66,662.86)，雕文中心为 (2093.66,832.54)。旧文字框分别与下一排两个目标圈相交。之前的 [29 处局部图](../test/fixtures/paragon/eternal-zoom.png)也有两个目标圈被雕文文字框覆盖。
 
 只改显示布局。按实际旋转和拖动偏移，复用 21 × 21 目录上的非空格作为文字禁区，包括未选择的节点。依次尝试标记的上、下、右、左，避开其他标记、提示卡、已放文字、控件及盘面裁切边界。保持 15 px 字号。接门文字必须贴近对应菱形，四周都放不下时仅留菱形。只有一处可见的目标雕文且周围放不下时，把完整目标名称和攻略等级移到顶栏。多处雕文无法区分时不把文字移到顶栏。提示卡只覆盖旧文字位置时保留落点，盖住节点时撤下标记。
 
@@ -37,11 +37,11 @@
 另用本机放大局部 `eternal-paragon.png` 独立冷启动，初始可见部分不足以确认盘面。修复前后都没有标记或文字，不能据此声称放大时已跟踪。以上均为原始截图离线回放。居中图和局部图的格距分别为 28.16 与 28.55 px，原根盘与预览约为 36.11 和 44.99 px。测试独立遍历全部非空格核对文字矩形，覆盖提示卡、拖动、控件和裁切边界。
 
 ```powershell
-node scripts/check-paragon-replay.cjs
+node test/integration/check-paragon-replay.cjs
 $env:D4_PARAGON_LABEL_TIMING = '1'
-cargo test --offline --release --locked -j1 --manifest-path overlay_native/Cargo.toml -- paragon::labels:: guide_marks_stay shifted_marks_respect eternal_zoom --test-threads=1 --nocapture
+cargo test --offline --release --locked -j1 --manifest-path src/overlay/Cargo.toml -- paragon::labels:: guide_marks_stay shifted_marks_respect eternal_zoom --test-threads=1 --nocapture
 # D4_LIVE_WGC 指向保留放大局部原图的本机目录
-cargo test --offline --release --locked -j1 --manifest-path overlay_native/Cargo.toml unconfirmed_large_fragment -- --ignored
+cargo test --offline --release --locked -j1 --manifest-path src/overlay/Cargo.toml unconfirmed_large_fragment -- --ignored
 ```
 
 以 `4de0fc9` 加本次修改，隔离 release 的 `paragon::` 常规测试 24 项通过、7 项按条件忽略。原三项回放另跑 3/3 通过，25 帧拖动模拟无意外漏帧、遮挡后首帧恢复，接门误差仍为 1.78、1.83、2.50、2.53 px。新布局与相关回归共 6 项通过，含外部放大图。开启 `D4_PARAGON_LABEL_TIMING` 后每图在已解算视图上重复布局 10,000 次，按表格顺序平均每次为 0.493、0.280、0.242、0.216、0.592 µs。该测量仅含文字位置选择，不含盘面识别和非空格生成、文字排版、Direct2D 绘制或游戏帧时间。
@@ -50,6 +50,6 @@ cargo test --offline --release --locked -j1 --manifest-path overlay_native/Cargo
 
 ## 短插槽提示的边界
 
-永恒起始盘由[居中帧](../overlay_native/tests/fixtures/paragon/eternal-paragon-center.png)切入[雕文插槽提示](../overlay_native/tests/fixtures/paragon/eternal-pg-socket.png)。实机修复前 32 → 30，右框压到尚在绘制的两圈。这种卡的两段短金属边颜色偏暖，原有长边判据均未检出。现在保留原判据，仅在其未命中时近指针窄区查一对内边、标题底色、卡宽、横向上下边和高度，不依赖“退还”文字或剩余巅峰点数。
+永恒起始盘由[居中帧](../test/fixtures/paragon/eternal-paragon-center.png)切入[雕文插槽提示](../test/fixtures/paragon/eternal-pg-socket.png)。实机修复前 32 → 30，右框压到尚在绘制的两圈。这种卡的两段短金属边颜色偏暖，原有长边判据均未检出。现在保留原判据，仅在其未命中时近指针窄区查一对内边、标题底色、卡宽、横向上下边和高度，不依赖“退还”文字或剩余巅峰点数。
 
-[连续回放](../overlay_native/src/paragon_labels.rs)先锁定居中帧，再喂同一张短卡和相邻的三个指针位置，得到 32 → 28 → 28 → 28 → 32。排除矩形左上 (1492,672)、右下 (2069,809)，四个相交目标让位，接门和顶栏目标仍在。移开后没有遮罩。debug 巅峰 25 项通过、7 项条件忽略。单独从遮挡帧启动无法建立新盘面，实机重新进入与其他缩放仍待验。
+[连续回放](../src/overlay/src/paragon/labels.rs)先锁定居中帧，再喂同一张短卡和相邻的三个指针位置，得到 32 → 28 → 28 → 28 → 32。排除矩形左上 (1492,672)、右下 (2069,809)，四个相交目标让位，接门和顶栏目标仍在。移开后没有遮罩。debug 巅峰 25 项通过、7 项条件忽略。单独从遮挡帧启动无法建立新盘面，实机重新进入与其他缩放仍待验。

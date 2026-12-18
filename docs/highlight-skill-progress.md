@@ -4,7 +4,7 @@
 
 ## 攻略目标
 
-[逐套复算表](../overlay_native/tests/skill-12-source.jsonl)记录 419 个主节点、1,225 个分支，另有 863 个零点条目。主节点用技能 ID，分支用技能 ID 加修饰 ID 匹配唯一的树节点。同名分支、重复奖励、错误职业、缺失目录和旧版导入不得借用其他节点。栏位使用当前变体的六个 `equipSkills`，保留作者的空位和顺序。缺少技能树目录仍保留技能栏来源，职业机制目录失败时技能数据独立处理。
+[逐套复算表](../test/baselines/skill-12-source.jsonl)记录 419 个主节点、1,225 个分支，另有 863 个零点条目。主节点用技能 ID，分支用技能 ID 加修饰 ID 匹配唯一的树节点。同名分支、重复奖励、错误职业、缺失目录和旧版导入不得借用其他节点。栏位使用当前变体的六个 `equipSkills`，保留作者的空位和顺序。缺少技能树目录仍保留技能栏来源，职业机制目录失败时技能数据独立处理。
 
 330 个位置中有 8 个空位。222 个基础图标、90 个由所选分支解释的图标能映射至本地锚点。术士指令 8 个缺基础模板，25At 第 4 套第 1 栏和 26b0 第 2 套第 3 栏的图标无法由基础技能和所选分支解释，这些位置保留未知。表内 `slots` 的 B、M、X、?、- 分别代表基础、分支、缺模板、无法解释和空位。15 个位置的栏位等级与树上投入不同，另有 9 个位置没有对应正投入。因此不使用栏位等级计算差额或完成度，也不从最终加点表推断学习顺序。
 
@@ -33,12 +33,12 @@
 
 ## 复查
 
-在仓库根目录执行 `node scripts/check-skill-progress.cjs` 可复算脱敏表。传入 [01 公开采样目录](highlight-coverage.md)和一个新的本地目录，可离线重放导入并生成 55 个带数字 `selected` 的测试会话。不要提交原始会话或玩家截图。
+在仓库根目录执行 `node test/integration/check-skill-progress.cjs` 可复算脱敏表。传入 [01 公开采样目录](highlight-coverage.md)和一个新的本地目录，可离线重放导入并生成 55 个带数字 `selected` 的测试会话。不要提交原始会话或玩家截图。
 
 ```powershell
-node scripts/check-skill-progress.cjs $env:HONGHUD_PLANNER_FIXTURES $env:D4_SKILL_EXPORT
-node --test desktop_native/tests/read_build.test.cjs
-cargo test --release --offline --locked --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay skill_progress:: -- --include-ignored --test-threads=1 --nocapture
+node test/integration/check-skill-progress.cjs $env:HONGHUD_PLANNER_FIXTURES $env:D4_SKILL_EXPORT
+node --test test/desktop/read_build.test.cjs
+cargo test --release --offline --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay skill_progress:: -- --include-ignored --test-threads=1 --nocapture
 ```
 
 另设 `D4_SKILL_FRAMES` 指向原始无缩放 PNG 目录，含上述五帧、`tree-full`、`tree-unlearned` 和巅峰小窗负例 `pad-paragon-34`。`D4_SKILL_HUBS` 指向 [04](highlight-scenes.md) 缓存的本职业六个 WebP 树锚。各目录用绝对路径以便测试进程从子目录读取。
@@ -47,9 +47,9 @@ cargo test --release --offline --locked --manifest-path overlay_native/Cargo.tom
 
 ## 独立技能分配页
 
-简中键鼠、原生 2560×1440，职业已确认野蛮人。单独打开分配页后，[场景分类](../overlay_native/src/scene.rs)在两次新帧确认后才使用[分配页读数](../overlay_native/src/skill_assignment.rs)，无需先定位技能树。悬停踢击时说明卡挡住了标题，左侧首两组和末组分类徽记仍可见。分类徽记与底栏图标各自取证，职业未知、错职业、方案无可用技能栏或面板证据不足均不画目标。
+简中键鼠、原生 2560×1440，职业已确认野蛮人。单独打开分配页后，[场景分类](../src/overlay/src/scene.rs)在两次新帧确认后才使用[分配页读数](../src/overlay/src/skill_progress/assignment.rs)，无需先定位技能树。悬停踢击时说明卡挡住了标题，左侧首两组和末组分类徽记仍可见。分类徽记与底栏图标各自取证，职业未知、错职业、方案无可用技能栏或面板证据不足均不画目标。
 
-[原生回放](../overlay_native/src/assignment_replay.rs)中，`assign` 和 `assign-kick` 的 25BM 第 5 套均显示「技能栏 4/6 同位 · 战吼 3→2 · 挑战怒吼 2→3」。从左数的第 2、3 个实际图标上方分别标「目标3」「目标2」，其余四处不标。离屏 Direct2D 对两图的 12 处逐一核对，4 处应亮、8 处应空，未压住图标中心、按键、经验条中线或踢击图标。切到技能树侧栏，6 处标签全撤。五张技能树与一张巅峰图均未认作分配页。
+[原生回放](../src/overlay/src/overlay/assignment_replay.rs)中，`assign` 和 `assign-kick` 的 25BM 第 5 套均显示「技能栏 4/6 同位 · 战吼 3→2 · 挑战怒吼 2→3」。从左数的第 2、3 个实际图标上方分别标「目标3」「目标2」，其余四处不标。离屏 Direct2D 对两图的 12 处逐一核对，4 处应亮、8 处应空，未压住图标中心、按键、经验条中线或踢击图标。切到技能树侧栏，6 处标签全撤。五张技能树与一张巅峰图均未认作分配页。
 
 同一底栏切到第 1 套时，钢铁之肤提示未装。遮住第 2 格后，该格不再标记，第 3 格的战吼仍指向目标2，钢铁之肤回到待确认。全部遮住底栏或遮住最后一个分类徽记时不报匹配。该回放未实测改绑、拖动、重新学习、冷启动职业判定、其他职业、手柄或独立 UI 比例，也不从踢击的物品加成判断技能投入。
 
@@ -58,7 +58,7 @@ cargo test --release --offline --locked --manifest-path overlay_native/Cargo.tom
 独立副本的分配页、技能、场景、提示、专精负例与状态协议共 31 项通过。单独复跑分配页 4 项时沿用上文的 `D4_SKILL_EXPORT` 和 `D4_SKILL_FRAMES`。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- overlay::assignment_replay:: skill_progress::assignment:: --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- overlay::assignment_replay:: skill_progress::assignment:: --include-ignored --test-threads=1 --nocapture
 ```
 
 ### 同进程换角色与切换方案
@@ -76,7 +76,7 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bi
 
 赛季第 4 套之后换德鲁伊 25xz 第 1 套，仅见职业不符，再换回 25BM 第 5 套。悬停踢击时仍为 4/6，腾空斩遮住分类徽记后撤销。16:15:50 退回树页，栏位标签消失。16:17:40 选角时职业、上次命中和问题都清空，16:18:06 永恒城内重新识别职业。16:18:46 打开分配页后原先的 2、3 号标记没有出现。第 5→1→5 套切回后重现 5/6，突刺打击的游戏说明另写「尚未学习」。单凭图标不在栏上不能判断是否已学。
 
-[回放](../overlay_native/src/assignment_replay.rs)使用仓内 [赛季](../overlay_native/tests/fixtures/class/seasonal-assign.png) 和 [永恒](../overlay_native/tests/fixtures/class/eternal-assign.png) 画面，仅保留面板与底栏。以同一个阅读器往返两种底栏并切方案，逐项断言摘要和标签。分配页、场景、反馈及共享状态 26 项通过。实机只覆盖上述键鼠交互，[手柄及其他布局](highlight-input-realms.md)待独立验收。另发现树页突刺打击的文字折行遮图标，旋风斩的标签与相邻小节点相交，当前 19/15 未读出，另立修正。
+[回放](../src/overlay/src/overlay/assignment_replay.rs)使用仓内 [赛季](../test/fixtures/class/seasonal-assign.png) 和 [永恒](../test/fixtures/class/eternal-assign.png) 画面，仅保留面板与底栏。以同一个阅读器往返两种底栏并切方案，逐项断言摘要和标签。分配页、场景、反馈及共享状态 26 项通过。实机只覆盖上述键鼠交互，[手柄及其他布局](highlight-input-realms.md)待独立验收。另发现树页突刺打击的文字折行遮图标，旋风斩的标签与相邻小节点相交，当前 19/15 未读出，另立修正。
 
 ### 两种导出复算
 
@@ -84,22 +84,22 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bi
 
 ### 技能树标签避让
 
-永恒巅峰 266 的侧栏上，原版「突刺打击 目标1/15」分成两行，数字越出底框并压住图标。「旋风斩 目标15/15」还盖到右上方圆形分支。改用 [DirectWrite 实测单行](../overlay_native/src/skill_captions.rs)，同一个布局直接绘制，常规倍率的字号从 20 调到 16 像素。优先贴近图标上方，必要时横移或放在游戏数字之下。保留攻略各节点、枢纽、已排标签和游戏原生等级的空间。没有完整位置时仅画外框。未出现在攻略中的其他分支仍需实机复查。
+永恒巅峰 266 的侧栏上，原版「突刺打击 目标1/15」分成两行，数字越出底框并压住图标。「旋风斩 目标15/15」还盖到右上方圆形分支。改用 [DirectWrite 实测单行](../src/overlay/src/overlay/skill_captions.rs)，同一个布局直接绘制，常规倍率的字号从 20 调到 16 像素。优先贴近图标上方，必要时横移或放在游戏数字之下。保留攻略各节点、枢纽、已排标签和游戏原生等级的空间。没有完整位置时仅画外框。未出现在攻略中的其他分支仍需实机复查。
 
-两张平移前后的原生坐标各测三种文本，微软雅黑粗体下两条目标标签宽 152、146 像素，含加成的长标签宽 219 像素，均为单行 24 像素高。验证边缘放不下、重复占用、换行字符，以及六处排版与相邻节点、等级数字无交集。用 `cargo test --offline --locked --manifest-path overlay_native/Cargo.toml -- skill_captions --test-threads=1`，两项通过。
+两张平移前后的原生坐标各测三种文本，微软雅黑粗体下两条目标标签宽 152、146 像素，含加成的长标签宽 219 像素，均为单行 24 像素高。验证边缘放不下、重复占用、换行字符，以及六处排版与相邻节点、等级数字无交集。用 `cargo test --offline --locked --manifest-path src/overlay/Cargo.toml -- skill_captions --test-threads=1`，两项通过。
 
 ### 永恒旋风斩的加成与平移
 
 2026-12-12，永恒巅峰 266 野蛮人、25BM 第 5 套、键鼠侧栏。旋风斩说明写明 19/15、物品贡献 4。树上只用原生小字的证据。新增 19/15 的 13 行模板，要求蓝色两位分子、斜杠和分母各自至少覆盖模板的四分之三，且分子错位不超过 8 个像素。标记「旋风斩 目标15 · 现19含加成」，不推算投入点数。未知等级仍只画目标。
 
-[原位](../overlay_native/tests/fixtures/class/eternal-tree-start.png)和[平移后](../overlay_native/tests/fixtures/class/eternal-tree-pan.png)各读到一处，中心分别为 (2039, 1231) 与 (2118, 972)。另在本机原位悬停图复核。分别遮住五个字符及去掉分子蓝色均撤回读数，旧图 0、1、10、15 也通过。两张仓内图只保留树与技能栏。
+[原位](../test/fixtures/class/eternal-tree-start.png)和[平移后](../test/fixtures/class/eternal-tree-pan.png)各读到一处，中心分别为 (2039, 1231) 与 (2118, 972)。另在本机原位悬停图复核。分别遮住五个字符及去掉分子蓝色均撤回读数，旧图 0、1、10、15 也通过。两张仓内图只保留树与技能栏。
 
 平移后的突刺打击原搜索失败。限定侧栏六个图标全部确认、攻略要求且未装备的主技能，画面高度 1440，倍率 0.85–0.92，中心图标唯一匹配后才将搜索起点水平移 1 像素。仍需内框半径差不超过 2 像素、中心差不超过 3 像素。恢复到 (2024.11, 461.03)。遮心、遮上缘、错图标及栏位不全均不恢复。游戏没有给出树上等级时不报零级。
 
 含 Direct2D 离屏的六项回归通过。两图四个目标中心误差均小于 2 像素，四个标签中线各有 26 个有色像素，等级和分支中心留白。复验用上述目录。前两项只需 `D4_SKILL_EXPORT` 和 `D4_SKILL_HUBS`。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- skill_captions eternal_displayed_rank live_action_slots follow_visible_rims --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- skill_captions eternal_displayed_rank live_action_slots follow_visible_rims --include-ignored --test-threads=1 --nocapture
 ```
 
 16:30 前台 release 复测。树已打开时冷启动持续等待职业，按 S 收起后识别出野蛮人，再按 S 回树。原位和平移后均见「突刺打击 目标1/15」和「旋风斩 目标15 · 现19含加成」。前者在图标上方，后者在原生 19/15 下方，邻近圆形分支及数字完整可见。启动时的职业等待另查。
@@ -108,9 +108,9 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml --bi
 
 2026-12-12，简中 2560×1440，永恒术士。17 时 06 分在技能树侧栏直接启动临时 release，资源球被挡，职业为 Warlock，状态为 `locked`。攻略 [25xA 第 1 套](https://www.d2core.com/d4/planner?bd=25xA&var=1) 标出“魔指利爪 目标15 · 现6含加成”，原地换第 5 套改为“恶鬼轰击 目标4 · 现37含加成”，原框撤销。两处均在节点上方，原数字和分支仍可见。先前游戏提示卡分别标出物品贡献 6、22。这里只报告可读等级，不能把装备授予的 6 级当作已经投入 6 点，也不能拿 37 与 4 相减指导退款。
 
-[脱敏树页](../overlay_native/tests/fixtures/class/eternal-warlock-tree.png)另有 23/15、41/15。四个新增读数只接受蓝色分子，每个数字和斜杠单独核对。仅 6/15 有实图支持更细的未点亮边框。复现红框 41/15 十位被遮后误读成 1/15，现返回未知，同时保留野蛮人的蓝色 1/15。逐字遮挡 19 次、分子改白 4 次均不能得出读数。另验[悬停魔指利爪](../overlay_native/tests/fixtures/class/warlock-claws.png)挡住邻居分母、[炽焰尖啸](../overlay_native/tests/fixtures/class/warlock-fortyone.png)和[第六格](../overlay_native/tests/fixtures/class/warlock-sixth.png)。未覆盖的字号、分辨率和等级仍待核验。
+[脱敏树页](../test/fixtures/class/eternal-warlock-tree.png)另有 23/15、41/15。四个新增读数只接受蓝色分子，每个数字和斜杠单独核对。仅 6/15 有实图支持更细的未点亮边框。复现红框 41/15 十位被遮后误读成 1/15，现返回未知，同时保留野蛮人的蓝色 1/15。逐字遮挡 19 次、分子改白 4 次均不能得出读数。另验[悬停魔指利爪](../test/fixtures/class/warlock-claws.png)挡住邻居分母、[炽焰尖啸](../test/fixtures/class/warlock-fortyone.png)和[第六格](../test/fixtures/class/warlock-sixth.png)。未覆盖的字号、分辨率和等级仍待核验。
 
-`cargo test --offline --locked --manifest-path overlay_native/Cargo.toml --bin HongHUD-Overlay -- skill_progress::tests:: --include-ignored --test-threads=1` 配合本机导出、原图和锚点缓存 12 项通过。仓内可单跑 `warlock_real_badges_and_occluded_digits`。
+`cargo test --offline --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay -- skill_progress::tests:: --include-ignored --test-threads=1` 配合本机导出、原图和锚点缓存 12 项通过。仓内可单跑 `warlock_real_badges_and_occluded_digits`。
 
 ### 术士技能栏第六格
 

@@ -15,14 +15,16 @@ jobs:
   package:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Locate x64 Windows SDK tools
+        shell: pwsh
+        run: ./scripts/build/Set-WindowsSdkPath.ps1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Build Windows x64 payload
         shell: pwsh
-        run: ./scripts/Build-HongHUD.ps1 -StageOnly
+        run: ./scripts/build/Build-HongHUD.ps1 -StageOnly
       - name: Pack with the reserved Store identity
         shell: pwsh
         env:
@@ -33,7 +35,7 @@ jobs:
           STORE_VERSION: ${{ inputs.version }}
         run: |
           $stage = Get-Content -LiteralPath dist/last-build.txt
-          ./scripts/Build-StoreMsix.ps1 -Stage $stage -Version $env:STORE_VERSION `
+          ./scripts/build/Build-StoreMsix.ps1 -Stage $stage -Version $env:STORE_VERSION `
             -IdentityName $env:STORE_IDENTITY_NAME -Publisher $env:STORE_PUBLISHER `
             -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME -DisplayName $env:STORE_DISPLAY_NAME
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -1,8 +1,12 @@
 # Build & release outputs
 dist/
-overlay_native/target/
-desktop_native/target/
+src/overlay/target/
+src/desktop/target/
 
 # Local debug & runtime artifacts
 data/debug_*.jpg
 *.log
+
+# Per-checkout development settings and local previews
+/.local/
+/design-preview/

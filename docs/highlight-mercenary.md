@@ -1,6 +1,6 @@
 # 11 佣兵人选、技能分支和援兵时机
 
-2026-12-12。[第 01 项](highlight-coverage.md)的 10 份公开配装、55 个变体重新经过桌面导入和选择流程。逐份对照原始 `mercenary` 和 [74415 目录](https://cloudstorage.d2core.com/data/d4/74415/mercenary_zhCN.json?env=prod&v=2026120301)。[复核样本](../overlay_native/tests/mercenary-11.json)只留配装号、修订、变体顺序、原始佣兵选择和必要定义。
+2026-12-12。[第 01 项](highlight-coverage.md)的 10 份公开配装、55 个变体重新经过桌面导入和选择流程。逐份对照原始 `mercenary` 和 [74415 目录](https://cloudstorage.d2core.com/data/d4/74415/mercenary_zhCN.json?env=prod&v=2026120301)。[复核样本](../test/baselines/mercenary-11.json)只留配装号、修订、变体顺序、原始佣兵选择和必要定义。
 
 ## 结果
 
@@ -21,8 +21,8 @@
 
 ## 接口与边界
 
-- [导入器](../desktop_native/src/read_build.js)保留每个变体的原值。仅有选择时按网站公布的 URL 或页面缓存取一次 `zhCN_mercenary`。人选表的实际拼法为 `mecenaries`。以 `skillTree.mercenary` 和 `skills.char` 核对归属，再按完整键联接。原始键有无 `NPC_` 均不改写。超限先舍弃可选目录，解析失败保留配装及上次完整缓存。
-- [运行时映射](../overlay_native/src/mercenary.rs)按所选变体调用 `BuildData::mercenary_plan(index)`，返回主佣兵、作者指定点数及分支、援兵、主动技能和可选时机。校验等级、互斥、前置和已分配点数。固定特质不计可操作点。节点的 `left/top` 是网页布局坐标，不能用作屏幕落点。
+- [导入器](../src/desktop/web/read_build.js)保留每个变体的原值。仅有选择时按网站公布的 URL 或页面缓存取一次 `zhCN_mercenary`。人选表的实际拼法为 `mecenaries`。以 `skillTree.mercenary` 和 `skills.char` 核对归属，再按完整键联接。原始键有无 `NPC_` 均不改写。超限先舍弃可选目录，解析失败保留配装及上次完整缓存。
+- [运行时映射](../src/shared/build_data/mercenary.rs)按所选变体调用 `BuildData::mercenary_plan(index)`，返回主佣兵、作者指定点数及分支、援兵、主动技能和可选时机。校验等级、互斥、前置和已分配点数。固定特质不计可操作点。节点的 `left/top` 是网页布局坐标，不能用作屏幕落点。
 - `Plan::action(role, owner, node_id, unlocked)` 只在当前界面、人选键、局部节点与解锁证据齐备时给出可操作目标。已锁、解锁未知、同号换人和固定特质均无结果。首页两行仅说明已显示的人选，不能据此调用技能动作。
 
 ## 复验
@@ -30,23 +30,23 @@
 仓库根目录可直接复算精简样本及目录、缓存与导入错误用例。
 
 ```powershell
-node scripts/check-mercenary.cjs
-node --test desktop_native/tests/mercenary.test.cjs desktop_native/tests/read_build.test.cjs
-cargo test --offline --locked -j1 --manifest-path desktop_native/Cargo.toml -- --test-threads=1
+node test/integration/check-mercenary.cjs
+node --test test/desktop/mercenary.test.cjs test/desktop/read_build.test.cjs
+cargo test --offline --locked -j1 --manifest-path src/desktop/Cargo.toml -- --test-threads=1
 ```
 
 `D4_IMPORT_REPLAY` 指向 01 的公开页面采集目录，`D4_IMPORT_EXPORT` 指向本轮输出目录，再执行以下命令核对 55 份实际桌面选择与每份原始数据。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path desktop_native/Cargo.toml public_plans_round_trip_through_desktop_selection -- --ignored --test-threads=1 --nocapture
-node scripts/check-mercenary.cjs $env:D4_IMPORT_REPLAY $env:D4_IMPORT_EXPORT
+cargo test --offline --locked -j1 --manifest-path src/desktop/Cargo.toml public_plans_round_trip_through_desktop_selection -- --ignored --test-threads=1 --nocapture
+node test/integration/check-mercenary.cjs $env:D4_IMPORT_REPLAY $env:D4_IMPORT_EXPORT
 ```
 
 隔离 debug 版桌面常规测试 32 项通过、6 项忽略，另跑公开导入全量回放通过。当前分支复验 Node 48 项通过，包含逐份对照独立佣兵目录、原始人选与旧投影，以及 Chromium 渲染。悬浮层佣兵 4 项、精简及完整目录核对均通过。完整导入消息最大 401508 字节，25GM 和 26b0 保持部分导入状态。
 
 ## 雇佣兵首页的当前人选
 
-[脱敏实图](../overlay_native/tests/fixtures/mercenary/eternal-mercenary.png)来自永恒角色的 2560×1440 简中键鼠界面。上行“已招募的雇佣兵”显示拉赫尔激活，下行“援兵”显示奥德金激活。两行分别核对角色类型、激活字形、姓名、头像和本行下边框。已选页签、“雇佣兵”双标题和标题底板先确认当前页。只读取已核实的行与人选组合，不从画像位置、等级、勾选色或攻略内容猜测状态。遇到遮挡只撤对应行，两行都无法核实时隐藏。切页、断线或改选方案会清空旧结果。
+[脱敏实图](../test/fixtures/mercenary/eternal-mercenary.png)来自永恒角色的 2560×1440 简中键鼠界面。上行“已招募的雇佣兵”显示拉赫尔激活，下行“援兵”显示奥德金激活。两行分别核对角色类型、激活字形、姓名、头像和本行下边框。已选页签、“雇佣兵”双标题和标题底板先确认当前页。只读取已核实的行与人选组合，不从画像位置、等级、勾选色或攻略内容猜测状态。遇到遮挡只撤对应行，两行都无法核实时隐藏。切页、断线或改选方案会清空旧结果。
 
 | 使用同一实图切换攻略 | 主佣兵 | 援兵 |
 | --- | --- | --- |
@@ -58,14 +58,14 @@ node scripts/check-mercenary.cjs $env:D4_IMPORT_REPLAY $env:D4_IMPORT_EXPORT
 
 相符时在人名下方画青色短线。人选不同时只在角色类型下方画金线，状态栏分列当前与攻略人选。55 份桌面快照的 52 个主佣兵及 46 个援兵目标中，分别有 19 和 14 个与这张图相符。对同一张图换方案不能证明实机已换人。其余角色、未激活、非原生比例、已解锁与已学技能以及援兵实战触发均未由本图验证。
 
-[赛季角色首页](../overlay_native/tests/fixtures/mercenary/season-mercenary.png)的同一位置上行仍是拉赫尔，下行换成瓦尔亚纳。25BM 第 5 套两处均相符，援兵四字名下青线位于 (2001,906)，宽 91 像素。第 4 套援兵改为奥德金，仅在“援兵”下方提示差异。25Cq 第 4 套两行都不同。换回永恒图再切赛季图时逐帧重新读人选。擦掉姓名末字，或互换两图的援兵头像，均只保留主佣兵。55 份快照中主佣兵仍为 19/52 个目标相符，援兵为 6/46 个相符。首页不判断援兵技能或时机。
+[赛季角色首页](../test/fixtures/mercenary/season-mercenary.png)的同一位置上行仍是拉赫尔，下行换成瓦尔亚纳。25BM 第 5 套两处均相符，援兵四字名下青线位于 (2001,906)，宽 91 像素。第 4 套援兵改为奥德金，仅在“援兵”下方提示差异。25Cq 第 4 套两行都不同。换回永恒图再切赛季图时逐帧重新读人选。擦掉姓名末字，或互换两图的援兵头像，均只保留主佣兵。55 份快照中主佣兵仍为 19/52 个目标相符，援兵为 6/46 个相符。首页不判断援兵技能或时机。
 
 15 时 08 分在赛季独狼野蛮人实测。25BM 第 5 套由背包关页后打开佣兵页，两个人名下均有青线，切到第 4 套，仅下行改为「援兵」字样下的金线，状态显示当前瓦尔亚纳、攻略奥德金。会话记录为 `mercenary_targets`，未操作招募或更换。首页专项含 55 份快照共 5 项通过。
 
 `D4_MERCENARY_FRAMES` 指向含 `eternal-raheir`、`eternal-raheir-choice`、`eternal-raheir-inspire`、`eternal-aldkin`、`eternal-sockets` 和 `eternal-expertise` 原始 PNG 的目录。沿用 [技能回放](highlight-skill-progress.md) 的 `D4_SKILL_FRAMES`，另需 `expertise-axe.png`，以及本页 55 份 `D4_IMPORT_EXPORT`。执行以下命令实读并复验。
 
 ```powershell
-cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml mercenary -- --include-ignored --test-threads=1 --nocapture
+cargo test --offline --locked -j1 --manifest-path src/overlay/Cargo.toml mercenary -- --include-ignored --test-threads=1 --nocapture
 ```
 
 隔离 debug 版佣兵 8 项通过。12 张其他面板均未识别成首页。Direct2D 离屏复验两种颜色、目标切换时清除旧线、等级与姓名未被覆盖、鼠标点击穿透。离线回放 5,000 次读取，完整首页平均 92.67 微秒，背包反例平均 0.08 微秒。这里计入 `Plan::read`，不含截图、路由、解析配装和绘制。首页不调用 OCR 或后台模型。
@@ -74,16 +74,16 @@ cargo test --offline --locked -j1 --manifest-path overlay_native/Cargo.toml merc
 
 ## 拉赫尔技能树的当前选择
 
-2026-12-12 14 时 30 分，永恒野蛮人、简中键鼠 2560×1440。雇佣兵首页上行进入[技能树](../overlay_native/tests/fixtures/mercenary/eternal-raheir.png)，可用点数 0，鼠标逐个悬停已选分支。未点选技能、退还、解雇或更换援兵。
+2026-12-12 14 时 30 分，永恒野蛮人、简中键鼠 2560×1440。雇佣兵首页上行进入[技能树](../test/fixtures/mercenary/eternal-raheir.png)，可用点数 0，鼠标逐个悬停已选分支。未点选技能、退还、解雇或更换援兵。
 
 | 站点节点 | 游戏提示 | 位置，原始像素 | 选择依据 |
 | --- | --- | --- | --- |
 | 2 | 震地猛击，1/1 | 2251,595 | 方框红边 |
 | 5 | 拉赫尔的庇护 | 2173,705 | 圆框红边，悬停时另一项打叉 |
 | 9 | 堡垒，1/1 | 2173,924 | 方框红边，悬停时另一项打叉 |
-| 15 | [灵感](../overlay_native/tests/fixtures/mercenary/eternal-raheir-choice.png) | 2173,1117 | 圆框红边，互斥红叉不能算另一处已选 |
+| 15 | [灵感](../test/fixtures/mercenary/eternal-raheir-choice.png) | 2173,1117 | 圆框红边，互斥红叉不能算另一处已选 |
 
-[识别实现](../overlay_native/src/mercenary_panel/tree.rs)先验雇佣兵页签、拉赫尔、技能、可用点数等独立区域。按目录人选、局部编号、技能 ID 和最大等级校验目标，按游戏帧中各目标的图形和四向红边核实是否已选。网页坐标不参与定位。被盖住的图标不画圈，证据不足不报告可点、锁定或当前等级。固定特质不计数。青圈表示已确认选中，金圈只表示攻略位置。
+[识别实现](../src/overlay/src/mercenary_panel/tree.rs)先验雇佣兵页签、拉赫尔、技能、可用点数等独立区域。按目录人选、局部编号、技能 ID 和最大等级校验目标，按游戏帧中各目标的图形和四向红边核实是否已选。网页坐标不参与定位。被盖住的图标不画圈，证据不足不报告可点、锁定或当前等级。固定特质不计数。青圈表示已确认选中，金圈只表示攻略位置。
 
 同一张图回放全部 55 份桌面选择。19 套选择拉赫尔，11 套选 2、5、9、15，全部 4/4。另 7 套选 1、3、7、11，26c7 选 1、4、8、14，两条路线均只提示目标。其余 36 套没有这位主佣兵的技能圈。非目标面板、空配置、姓名与页签部分遮挡均无串亮。遮掉庇护一格后只报 3/4，另 1 处待核。未实测换人或洗点，左支未选时的图形不保证代表已选时的图形。
 
@@ -93,16 +93,16 @@ release 合并回归 39 项通过，含 55 份会话、技能与物品相关回�
 
 ## 瓦尔亚纳的援兵技能和时机
 
-赛季角色、简中键鼠、2560×1440。[援兵页](../overlay_native/tests/fixtures/mercenary/season-reinforce.png)的上、下两槽各有独立证据。只读取该页可见的配置，无法证明战斗中触发、冷却、解锁或人物当前处于激活状态。
+赛季角色、简中键鼠、2560×1440。[援兵页](../test/fixtures/mercenary/season-reinforce.png)的上、下两槽各有独立证据。只读取该页可见的配置，无法证明战斗中触发、冷却、解锁或人物当前处于激活状态。
 
 | 位置 | 对应提示与目录 | 25BM 第 5 套 |
 | --- | --- | --- |
-| 上槽 (2096,572) | [震荡波](../overlay_native/tests/fixtures/mercenary/season-reinforce-skill.png)，瓦尔亚纳主动节点 2，技能 1475286 | 与目标不同，摘要写当前震荡波，攻略选嗜血 |
-| 下槽 (2096,743) | [在玩家于战斗中施放任何技能时施放](../overlay_native/tests/fixtures/mercenary/season-reinforce-time.png)，`Opportunity_Cast_When_Available`，图标 3062347201 | 时机相符，青圈 |
-| “选择一项技能”右起第 1 格 (2376,1009) | [嗜血](../overlay_native/tests/fixtures/mercenary/season-reinforce-blood.png)，雇佣兵招牌技能，节点 7，技能 1439338 | 只画攻略金圈，不计已选。悬停提示挡住页签和双槽时全部撤下 |
+| 上槽 (2096,572) | [震荡波](../test/fixtures/mercenary/season-reinforce-skill.png)，瓦尔亚纳主动节点 2，技能 1475286 | 与目标不同，摘要写当前震荡波，攻略选嗜血 |
+| 下槽 (2096,743) | [在玩家于战斗中施放任何技能时施放](../test/fixtures/mercenary/season-reinforce-time.png)，`Opportunity_Cast_When_Available`，图标 3062347201 | 时机相符，青圈 |
+| “选择一项技能”右起第 1 格 (2376,1009) | [嗜血](../test/fixtures/mercenary/season-reinforce-blood.png)，雇佣兵招牌技能，节点 7，技能 1439338 | 只画攻略金圈，不计已选。悬停提示挡住页签和双槽时全部撤下 |
 
-[识别代码](../overlay_native/src/mercenary_panel/reinforce.rs)先核对佣兵姓名、红色援兵页签及说明文字。每槽分查四向红边和图标；金圈还需同帧确认“选择一项技能”及第六格图标。只查固定像素，不跑 OCR。技能需核实人选、节点、主动属性、技能键、编号、图标与名称，排除同名被动。时机需同时匹配键、图标与目录原文。缺失时机不继承上一套。
+[识别代码](../src/overlay/src/mercenary_panel/reinforce.rs)先核对佣兵姓名、红色援兵页签及说明文字。每槽分查四向红边和图标；金圈还需同帧确认“选择一项技能”及第六格图标。只查固定像素，不跑 OCR。技能需核实人选、节点、主动属性、技能键、编号、图标与名称，排除同名被动。时机需同时匹配键、图标与目录原文。缺失时机不继承上一套。
 
 沿用上文回放命令。55 份桌面会话中，5 套目标为嗜血且时机相符，26c7 第 1 套目标为震荡波、时机留空，只在上槽画青圈。其余 49 套不在这个页面画圈。遮任一槽的图标或边框只撤对应证据，把其他五格逐一换到第六格均不画金圈。尚无已配置嗜血的上槽、其他时机或其他援兵的同页证据。
 
-15 时 11 分在赛季独狼野蛮人 2560×1440 键鼠实测 25BM 第 5 套，确认下方时机槽青圈、最右嗜血金圈，状态分列当前震荡波和攻略嗜血。悬停嗜血后两圈均撤，改悬停时机后两圈恢复，提示与上表文字一致。打开[九格时机列表](../overlay_native/tests/fixtures/mercenary/season-reinforce-choices.png)，上排最右已经换成技能栏按键图标，金圈消失，仅保留时机青圈。没有应用任何选项。切至角色装备后不再显示援兵标记。主仓回放 13 项通过，包括时机列表、其他五图标替换、两个槽的单独遮挡、配置切换及离页。只验证面板显示，未验证战斗触发。
+15 时 11 分在赛季独狼野蛮人 2560×1440 键鼠实测 25BM 第 5 套，确认下方时机槽青圈、最右嗜血金圈，状态分列当前震荡波和攻略嗜血。悬停嗜血后两圈均撤，改悬停时机后两圈恢复，提示与上表文字一致。打开[九格时机列表](../test/fixtures/mercenary/season-reinforce-choices.png)，上排最右已经换成技能栏按键图标，金圈消失，仅保留时机青圈。没有应用任何选项。切至角色装备后不再显示援兵标记。主仓回放 13 项通过，包括时机列表、其他五图标替换、两个槽的单独遮挡、配置切换及离页。只验证面板显示，未验证战斗触发。
