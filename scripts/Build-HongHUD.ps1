@@ -1,6 +1,6 @@
 ﻿param(
     [string]$Cache = (Join-Path ([IO.Path]::GetTempPath()) 'honghud-native-spike'),
-    [string]$Version = 'v0.0.7',
+    [string]$Version = 'v0.0.8',
     [switch]$StageOnly,
     [switch]$Offline,
     [string]$HellwyrmAtlas
