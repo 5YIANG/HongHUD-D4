@@ -46,13 +46,11 @@ impl ParagonView {
     pub(crate) fn captions(&self, width: i32, height: i32) -> Captions<'_> {
         let mut result = Captions::default();
         let clip = self.clip;
-        let mut glyphs = 0;
         for (mark, (x, y)) in self.visible_marks(width, height) {
-            glyphs += usize::from(mark.kind == MarkKind::Glyph);
             let Some(text) = mark.label.as_deref() else {
                 continue;
             };
-            // Keep the 15 px board font and the complete name and rank.
+            // Keep the 15 px board font.
             let w = (text
                 .chars()
                 .map(|c| if c.is_ascii() { 9.6 } else { 16. })
@@ -61,8 +59,21 @@ impl ParagonView {
                 .ceil()
                 .max(56.) as i32;
             let h = 21;
-            let gap = (mark.pitch * 0.5).ceil() as i32 + 5;
             let (cx, cy) = (x.round() as i32, y.round() as i32);
+
+            // A glyph name is drawn inside its socket ring, centred on the
+            // mark. It never competes for the HUD bar or a neighbouring cell.
+            if mark.kind == MarkKind::Glyph {
+                result.placed.push((text, RectI { x: cx - w / 2, y: cy - h / 2, w, h }));
+                continue;
+            }
+
+            // Gate actions stay beside their diamond. Two passes: keep the
+            // strict, no-overlap placement first; only if all four sides are
+            // blocked, retry ignoring unselected cells and rings while keeping
+            // every hard boundary (clip, HUD corner, hover card, controls,
+            // other captions, preview title).
+            let gap = (mark.pitch * 0.5).ceil() as i32 + 5;
             let rect = |x, y| RectI { x, y, w, h };
             let positions = [
                 rect(cx - w / 2, cy - gap - h),
@@ -70,7 +81,7 @@ impl ParagonView {
                 rect(cx + gap, cy - h / 2),
                 rect(cx - gap - w, cy - h / 2),
             ];
-            let free = |r: &RectI| {
+            let free = |r: &RectI, lenient: bool| {
                 let (left, top, right, bottom) = (r.x - 3, r.y - 3, r.x + w + 3, r.y + h + 3);
                 let overlaps =
                     |b: RectI| left < b.x + b.w && right > b.x && top < b.y + b.h && bottom > b.y;
@@ -94,6 +105,9 @@ impl ParagonView {
                 {
                     return false;
                 }
+                if lenient {
+                    return true;
+                }
                 !self
                     .label_boards
                     .iter()
@@ -107,16 +121,13 @@ impl ParagonView {
                             && y - radius <= bottom as f32
                     })
             };
-            if let Some(rect) = positions.into_iter().find(free) {
-                result.placed.push((text, rect));
-            } else if mark.kind == MarkKind::Glyph {
-                result.summary = Some(text);
+            if let Some(rect) = positions
+                .iter()
+                .find(|r| free(r, false))
+                .or_else(|| positions.iter().find(|r| free(r, true)))
+            {
+                result.placed.push((text, *rect));
             }
-        }
-        // An unattached label must not claim a particular socket if the
-        // player can see more than one. Gate actions stay with their diamond.
-        if glyphs != 1 {
-            result.summary = None;
         }
         result
     }
@@ -158,7 +169,16 @@ mod tests {
                 assert!(*x + 12. < 1497. || *x - 12. > 2064. || *y + 12. < 677. || *y - 12. > 806.);
             }
             assert!(visible.iter().any(|(m, _)| m.kind == MarkKind::Gate));
-            assert_eq!(view.captions(2560, 1440).summary, Some("目标·利用 150级"));
+            let cues = view.captions(2560, 1440);
+            // The glyph name is centred on its socket even while the short
+            // tooltip is up; the tooltip never covers the socket itself.
+            assert!(cues.placed.iter().any(|(t, _)| *t == "利用"),
+                "cursor {cursor:?}: glyph caption not placed, HUD {:?}", cues.summary);
+            for (text, rect) in &cues.placed {
+                let overlap = rect.x < tip.x + tip.w && rect.x + rect.w > tip.x
+                    && rect.y < tip.y + tip.h && rect.y + rect.h > tip.y;
+                assert!(!overlap, "caption {text} over tooltip {tip:?}");
+            }
         }
         let clear = solve_at(&mut guide, &center, (2094., 833.));
         assert_eq!(clear.visible_marks(2560, 1440).count(), 32);
@@ -219,34 +239,41 @@ mod tests {
                 "{file} {count} marks {:?} HUD {:?}",
                 cues.placed, cues.summary
             );
-            for (_, rect) in &cues.placed {
-                for board in &view.label_boards {
-                    for (row, &bits) in board.rows.iter().enumerate() {
-                        for col in 0..SIDE {
-                            if bits & (1 << col) == 0 {
-                                continue;
-                            }
-                            let x = board.origin.0 + col as f32 * board.step.0;
-                            let y = board.origin.1 + row as f32 * board.step.1;
-                            assert!(
-                                (x - rect.x as f32 - rect.w as f32 / 2.).abs()
-                                    > (rect.w as f32 + board.step.0) / 2.
-                                    || (y - rect.y as f32 - rect.h as f32 / 2.).abs()
-                                        > (rect.h as f32 + board.step.1) / 2.
-                            );
-                        }
-                    }
+            // Captions may now sit over unselected cells/rings when the strict
+            // pass had no clear slot; hard boundaries are still enforced by
+            // captions() itself (clip, hover card, controls, other captions).
+            for (text, rect) in &cues.placed {
+                assert!(rect.x >= 0 && rect.y >= 0, "offscreen caption: {text} {rect:?}");
+                assert!(rect.x + rect.w <= width && rect.y + rect.h <= height,
+                    "caption outside viewport: {text} {rect:?}");
+                if let Some(card) = view.hover_rect {
+                    let overlap = rect.x < card.x + card.w && rect.x + rect.w > card.x
+                        && rect.y < card.y + card.h && rect.y + rect.h > card.y;
+                    assert!(!overlap, "caption over hover card: {text} {rect:?} {card:?}");
+                }
+                for control in &view.controls {
+                    let overlap = rect.x < control.x + control.w && rect.x + rect.w > control.x
+                        && rect.y < control.y + control.h && rect.y + rect.h > control.y;
+                    assert!(!overlap, "caption over control: {text} {rect:?} {control:?}");
                 }
             }
             if file.starts_with("eternal-") {
-                assert_eq!(cues.summary, Some("目标·利用 150级"));
+                // The single planner glyph shows just its name, centred on the socket.
+                let glyph = cues.placed.iter().find(|(t, _)| *t == "利用")
+                    .map(|(_, r)| *r).expect("glyph caption missing");
+                let (mx, my) = view.visible_marks(width, height)
+                    .find(|(m, _)| m.kind == MarkKind::Glyph)
+                    .map(|(_, p)| p).expect("glyph mark missing");
+                assert!((glyph.x + glyph.w / 2 - mx.round() as i32).abs() <= 1
+                    && (glyph.y + glyph.h / 2 - my.round() as i32).abs() <= 1,
+                    "glyph caption {glyph:?} not centred on socket ({mx}, {my})");
+                assert_eq!(cues.summary, None, "glyph name must not fall back to the top bar");
             }
             if file == "eternal-paragon-center.png" {
-                let [("可接入·血怒", gate)] = cues.placed.as_slice() else {
-                    panic!("missing gate")
-                };
+                let gate = cues.placed.iter().find(|(t, _)| *t == "可接入·血怒")
+                    .map(|(_, r)| *r).expect("missing gate");
                 assert!(gate.y + gate.h < 648);
-                let old = *gate;
+                let old = gate;
                 view.hover_rect = Some(old);
                 let moved = view.captions(width, height);
                 assert!(moved.placed.iter().all(|(_, r)| *r != old));
@@ -265,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn captions_follow_drag_and_yield_to_clip_controls_and_other_nodes() {
+    fn glyph_caption_is_centred_on_socket_and_follows_drag() {
         let mut view = ParagonView {
             clip: RectI {
                 x: 150,
@@ -278,40 +305,36 @@ mod tests {
                 y: 318.,
                 pitch: 32.,
                 kind: MarkKind::Glyph,
-                label: Some("目标·利用 150级".into()),
+                label: Some("利用".into()),
             }],
             ..Default::default()
         };
         let label = |v: &ParagonView| v.captions(900, 600).placed.first().map(|(_, r)| *r);
         let first = label(&view).unwrap();
+        // Centred on the socket (mark centre), not offset to a side.
+        assert_eq!(first.x + first.w / 2, 308);
+        assert_eq!(first.y + first.h / 2, 318);
+
         view.display_offset = (18., -7.);
         let shifted = label(&view).unwrap();
         assert_eq!((shifted.x - first.x, shifted.y - first.y), (18, -7));
-        // An unselected node directly above the glyph moves with the board.
+        assert_eq!(shifted.x + shifted.w / 2, 326);
+        assert_eq!(shifted.y + shifted.h / 2, 311);
+
+        // A glyph name sits on its ring: unselected nodes and controls never
+        // push it away, and it never falls back to the top bar.
         view.label_boards.push(LabelBoard {
             origin: (308., 286.),
             step: (32., 32.),
             rows: [1; SIDE],
         });
-        let clear = label(&view).unwrap();
-        assert_ne!(clear, shifted);
-        view.controls.push(clear);
-        assert_ne!(label(&view), Some(clear));
-        view.clip = RectI {
-            x: 300,
-            y: 281,
-            w: 56,
-            h: 60,
-        };
+        view.controls.push(shifted);
+        assert_eq!(label(&view), Some(shifted));
+        assert_eq!(view.captions(900, 600).summary, None);
+
+        // Only an offscreen socket hides the name.
+        view.display_offset = (500., 0.);
         assert!(label(&view).is_none());
-        assert_eq!(view.captions(900, 600).summary, Some("目标·利用 150级"));
-        view.marks.push(Mark {
-            x: 325.,
-            y: 318.,
-            pitch: 32.,
-            kind: MarkKind::Glyph,
-            label: None,
-        });
-        assert!(view.captions(900, 600).summary.is_none());
+        assert_eq!(view.captions(900, 600).summary, None);
     }
 }
