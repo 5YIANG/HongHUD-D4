@@ -29,7 +29,7 @@ For original contributions assigned under the [Contribution Assignment Agreement
 - **ONNX Runtime**：发布包内附带其许可证与第三方声明（见 `licenses/`）。
 - **Microsoft WebView2 / Visual C++ 运行库**：版权归 Microsoft Corporation 所有。
 - **蠕虫候选点与地形特征**使用 S16 第三方地图数据，原资料标注来源为 [Helltides](https://helltides.com/)。第三方数据权利归各自权利人所有。
-- **游戏界面图标与公开配装数据**：来源于暗黑核（d2core）公开页面与暴雪暗黑破坏神 IV 官网职业页（图片来源见 data/panel-index.json），其版权归各自权利人所有。
+- **游戏资源与公开配装数据**来自《暗黑破坏神 IV》客户端（含图像和字体子集）、暴雪官网与暗黑核（d2core）公开页面。面板资源出处见 data/panel-index.json，版权归各自权利人所有。
 
 ---
 
@@ -54,4 +54,4 @@ The names `HongHUD`, `HongHUD-D4`, `洪哥暗黑4助手`, and all logos/icons in
 - **ONNX Runtime**: bundled in release archives with its `LICENSE` and `ThirdPartyNotices.txt` under `licenses/`.
 - **Microsoft WebView2 / Visual C++ Redistributable**: Copyright Microsoft Corporation.
 - **Hellwyrm candidate locations and terrain features** use third-party S16 map data. The source credits [Helltides](https://helltides.com/). Third-party rights remain with their respective holders.
-- **Game UI icons & public build data**: sourced from public d2core planner pages and the Diablo IV class tabs at https://diablo4.blizzard.com/en-us/ (source URLs in data/panel-index.json); all rights remain with their respective owners.
+- **Game assets and public build data** come from the Diablo IV client (including artwork and font subsets), Blizzard's website and public d2core planner pages. See data/panel-index.json for panel asset provenance. All rights remain with their respective owners.

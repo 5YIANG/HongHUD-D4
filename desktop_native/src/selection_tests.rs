@@ -602,3 +602,120 @@ fn offline_panel_webview() -> Result<()> {
     assert_eq!(result.as_deref(), Some(r#"{"pieces":12,"affixes":60}"#));
     Ok(())
 }
+
+#[test]
+fn bookmark_does_not_activate_or_overwrite_a_complete_plan() {
+    let home = TestHome::new();
+    let mut active = sample();
+    active["bd"] = json!("25At");
+    build_cache::remember(&home.0, &active, 0).unwrap();
+    let mut saved = sample();
+    guide_import::favorite(&home.0, &saved, 1, false).unwrap();
+    assert!(shelf::list(&home.0).unwrap().iter().any(|c|c["id"]=="25BM" && c["starred"]==true));
+    saved["source"]["issues"] = json!(["partial"]);
+    guide_import::favorite(&home.0, &saved, 0, false).unwrap();
+    let (b, index) = shelf::open(&home.0, "25BM").unwrap();
+    assert!(build_cache::complete(&b));
+    assert_eq!(index, 1);
+    assert_eq!(build_cache::startup(&home.0).unwrap().0["bd"], "25At");
+    assert_eq!(build_cache::backup(&home.0).unwrap().0["bd"], "25At");
+    assert!(!home.0.join("session/selection.json").exists());
+}
+
+#[test]
+#[ignore = "public planner and WebView2, no game or overlay"]
+fn live_import_preview_only() -> Result<()> {
+    use tao::platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows};
+    let id = std::env::var("D4_PREVIEW_BD").unwrap_or_else(|_| "25BM".into());
+    assert!(!id.is_empty() && id.len() <= 12 && id.bytes().all(|c| c.is_ascii_alphanumeric()));
+    let home = TestHome::new();
+    let mut events = EventLoopBuilder::<Action>::with_user_event().with_any_thread(true).build();
+    let window = WindowBuilder::new().with_visible(false).build(&events)?;
+    let mut context = WebContext::new(Some(home.0.join("webview")));
+    let _view = planner_view(&mut context, &window, events.create_proxy(), 1, &id)?;
+    let deadline = Instant::now() + Duration::from_secs(50);
+    let mut result = None;
+    let mut progress = Vec::new();
+    events.run_return(|event, _, flow| {
+        match event {
+            Event::UserEvent(Action::Import(1, raw)) => result = Some(raw),
+            Event::UserEvent(Action::ImportProgress(1, text)) => progress.push(text),
+            _ => {}
+        }
+        *flow = if result.is_some() || Instant::now() >= deadline {
+            ControlFlow::Exit
+        } else {
+            ControlFlow::WaitUntil(deadline)
+        };
+    });
+    let b = build_cache::imported(&home.0, &id, &result.ok_or("WebView timeout")?)?;
+    assert_eq!(progress.len(), 2);
+    guide_import::favorite(&home.0, &b, 0, false)?;
+    assert!(shelf::open(&home.0, &id).is_some());
+    assert!(build_cache::startup(&home.0).is_none());
+    if let Some(folder) = std::env::var_os("D4_PREVIEW_EXPORT") {
+        let folder = PathBuf::from(folder);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(format!("{id}.json")), serde_json::to_vec(&json!({"build":b,"variant":0}))?)?;
+        println!("exported {id} {} {} {}", b["class"], b["variants"].as_array().unwrap().len(), b["source"]["issues"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn revisions_keep_selection_notes_and_stars_and_allow_undo() {
+    let home=TestHome::new();
+    let h=&home.0;
+    let mut b=sample();
+    build_cache::remember(h,&b,0).unwrap();
+    shelf::note(h,"25BM","test").unwrap();
+    shelf::star(h,"25BM",true).unwrap();
+    build_cache::remember(h,&b,1).unwrap();
+    assert!(shelf::history(h,"25BM").unwrap().is_empty());
+    for i in 2..=13 {
+        b["source"]["revision"]=json!(i.to_string());
+        build_cache::remember(h,&b,1).unwrap();
+    }
+    let versions=shelf::history(h,"25BM").unwrap();
+    assert_eq!(versions.len(),10);
+    let (old,index)=shelf::version(h,"25BM",versions[0]["stamp"].as_u64().unwrap()).unwrap();
+    assert_eq!(old["source"]["revision"],"12");
+    assert_eq!(index,1);
+    build_cache::remember(h,&old,index).unwrap();
+    assert_eq!(shelf::history(h,"25BM").unwrap()[0]["revision"],"13");
+    shelf::forget(h,"25BM").unwrap();
+    assert!(shelf::list(h).unwrap().is_empty());
+    shelf::undo(h,"25BM").unwrap();
+    let card=&shelf::list(h).unwrap()[0];
+    assert_eq!(card["note"],"test");
+    assert_eq!(card["starred"],true);
+    assert_eq!(guide_import::match_plan(&old,0,&b),None);
+    b["variants"][0]["name"]=json!("first");
+    let mut reordered=b.clone();
+    reordered["variants"].as_array_mut().unwrap().reverse();
+    assert_eq!(guide_import::match_plan(&b,0,&reordered),Some(1));
+}
+
+#[test]
+#[ignore = "Validate exported preview snapshots using the desktop panel projections"]
+fn preview_library_projections() -> Result<()> {
+    let folder = PathBuf::from(std::env::var_os("D4_PREVIEW_EXPORT").ok_or("missing export folder")?);
+    let mut classes = std::collections::BTreeMap::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for id in std::env::var("PANEL_LIBRARY")?.split(',') {
+        assert!(ids.insert(id.to_owned()) && !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()));
+        let snapshot: Value = serde_json::from_slice(&fs::read(folder.join(format!("{id}.json")))?)?;
+        let b = &snapshot["build"];
+        assert_eq!(b["bd"],id);
+        assert!(build_cache::complete(b),"{id}");
+        *classes.entry(b["class"].as_str().unwrap().to_owned()).or_insert(0) += 1;
+        let (hints, plans) = build_cache::panel_guides(b);
+        assert_eq!(hints.len(), b["variants"].as_array().unwrap().len());
+        fs::write(folder.join(format!("{id}.panel.json")), serde_json::to_vec(&json!({
+            "revision":b["source"]["revision"],"hints":hints,"plans":plans
+        }))?)?;
+    }
+    assert_eq!(classes.len(),8);
+    assert!(classes.values().all(|n| *n==2));
+    Ok(())
+}
