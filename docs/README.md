@@ -19,6 +19,7 @@
 - [本地开发与启动](development.md)
 - [正式工具面板的网页预览](panel-preview.md)
 - [Windows 便携版更新](server-updates.md)
+- [发版后手动同步夸克网盘](quark-release.md)
 
 ## 计划与验收
 
