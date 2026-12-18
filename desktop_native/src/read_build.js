@@ -1,4 +1,4 @@
-(async function readBuild(expected, catalog) {
+(async function readBuild(expected, catalog, progress = false) {
     if (location.origin !== "https://www.d2core.com" || location.pathname !== "/d4/planner" ||
         new URL(location.href).searchParams.get("bd") !== expected) return;
     const encoder = new TextEncoder();
@@ -410,6 +410,7 @@
             const effects = {aspect, uniqueItem, horadric, itemSets, horadricPower};
             return Object.values(effects).some(size) ? effects : undefined;
         }
+        if (progress) window.ipc.postMessage("guide:catalogs");
         const results = await Promise.allSettled([
             directory("skilltree"), directory("skills"),
             needsAffix ? directory("affix") : null, needsBoards ? directory("paragon") : null,
@@ -420,6 +421,7 @@
             charmDefinitions().catch(() => { issues.add("护身符目录不可用"); }),
             mercenaryDefinitions().catch(() => { issues.add("佣兵目录不可用"); })
         ]);
+        if (progress) window.ipc.postMessage("guide:plans");
         const [trees, skills, affix, paragon, warplan, expertise, gearEffects, gearSockets, charmCatalog, mercenaryCatalog] = results.map(r => r.value);
 
         // Project only definitions, never a second copy of a variant's choices.
@@ -649,6 +651,10 @@
                 if (typeof entry.tempered === "boolean") {
                     const eligibility = list => Array.isArray(list) && list.every(x=>typeof x==="string") ? list : undefined;
                     gearMods[key] = {label, tempered:entry.tempered, descTpl:entry.descTpl};
+                    if (Array.isArray(entry.effectList)) {
+                        gearMods[key].ranges = entry.effectList.filter(x=>x &&
+                            [x.ipower,x.min,x.max].every(Number.isFinite)).map(x=>[x.ipower,x.min,x.max]);
+                    }
                     if (entry.tempered && typeof entry.groupName==="string" && entry.groupName.trim()) {
                         Object.assign(gearMods[key], {groupName:entry.groupName,
                             itemType:eligibility(entry.itemType), charType:eligibility(entry.charType)});

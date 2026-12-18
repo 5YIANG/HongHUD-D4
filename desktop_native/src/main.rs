@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod build_cache;
+mod guide_import;
 mod shelf;
 mod panel_art;
 // A snapshot must be readable by the overlay before it can replace the cache.
@@ -48,6 +49,7 @@ enum Action {
     Update(Value),
     Panel(String),
     Import(u64, String),
+    ImportProgress(u64, &'static str),
 }
 
 struct Pending {
@@ -241,7 +243,7 @@ fn planner_view(
     ticket: u64,
     id: &str,
 ) -> wry::Result<WebView> {
-    let source = format!("{}({},{})", include_str!("read_build.js"), json!(id), include_str!("catalog.json"));
+    let source = format!("{}({},{},true)", include_str!("read_build.js"), json!(id), include_str!("catalog.json"));
     let url = format!("https://www.d2core.com/d4/planner?bd={id}");
     WebViewBuilder::new_with_web_context(context)
         .with_url(&url)
@@ -252,7 +254,12 @@ fn planner_view(
         .with_initialization_script(source)
         .with_ipc_handler(move |r| {
             if r.uri().host() == Some("www.d2core.com") && r.body().len() < 4_000_000 {
-                let _ = tx.send_event(Action::Import(ticket, r.body().clone()));
+                let event = match r.body().as_str() {
+                    "guide:catalogs" => Action::ImportProgress(ticket, "已获取攻略，正在读取技能、装备与其他目录…"),
+                    "guide:plans" => Action::ImportProgress(ticket, "正在整理方案并校验数据…"),
+                    _ => Action::Import(ticket, r.body().clone()),
+                };
+                let _ = tx.send_event(event);
             }
         })
         .build(window)
@@ -327,7 +334,8 @@ fn run() -> Result<()> {
     let mut current = Value::Null;
     let mut seq = 0u64;
     let mut pending = None::<Pending>;
-    let mut offered = None::<Value>;
+    let mut offered = None::<(Value, bool)>;
+    let mut removed: Vec<(String,Instant)> = Vec::new();
     let mut remote = None::<WebView>;
     let mut next_status = Instant::now();
     let mut boss = world_boss::Timer::new(&home);
@@ -397,6 +405,33 @@ fn run() -> Result<()> {
                         return;
                     }
                     match cmd["action"].as_str() {
+                        Some("history") => match shelf::history(&home,id) {
+                            Ok(rows)=>ui(&panel,&format!("historyList({},{})",json!(id),json!(rows))),
+                            Err(_)=>show_shelf(&panel,&home,Some("无法读取历史版本")),
+                        },
+                        Some("version") => {
+                            let Some((b,i))=cmd["stamp"].as_u64().and_then(|n|shelf::version(&home,id,n)) else {
+                                show_shelf(&panel,&home,Some("历史版本已失效"));return;
+                            };
+                            let Some((old,j))=shelf::open(&home,id) else{return};
+                            seq+=1;
+                            ui(&panel,&format!("previewGuide({seq},{b},{i},false,true,{old},{j},true)"));
+                            offered=Some((b,false));
+                        }
+                        Some("source") if build_cache::valid_id(id) => {
+                            if Command::new("explorer.exe").arg(format!("https://www.d2core.com/d4/planner?bd={id}")).spawn().is_err(){
+                                show_shelf(&panel,&home,Some("无法打开原攻略，请复制链接。"));
+                            }
+                        }
+                        Some("note") => {
+                            let result=shelf::note(&home,id,cmd["text"].as_str().unwrap_or_default());
+                            show_shelf(&panel,&home,result.err().map(|_|"备注保存失败"));
+                        }
+                        Some("undo") if removed.iter().any(|(key,_)|key==id) => {
+                            let result=shelf::undo(&home,id);
+                            if result.is_ok(){removed.retain(|(key,_)|key!=id);}
+                            show_shelf(&panel,&home,result.err().map(|_|"无法撤销，攻略可能已重新导入"));
+                        }
                         Some("open") => {
                             let Some((b,i))=shelf::open(&home,id) else {
                                 show_shelf(&panel,&home,Some("此攻略的本机数据已损坏，请重新导入。"));
@@ -413,6 +448,11 @@ fn run() -> Result<()> {
                         }
                         Some("forget") if current["bd"]!=id => {
                             let result=shelf::forget(&home,id);
+                            if result.is_ok(){
+                                removed.retain(|(key,_)|key!=id);
+                                removed.push((id.into(),Instant::now()));
+                                ui(&panel,&format!("removedGuide({})",json!(id)));
+                            }
                             show_shelf(&panel,&home,result.err().map(|_|"无法移除该攻略。"));
                         }
                         _=>{}
@@ -431,6 +471,16 @@ fn run() -> Result<()> {
                         Ok(())=>{show(&panel,&engine,&b,i,true);current=b;},
                         Err(e)=>build_error(&mut diagnostics,&panel,e)
                     }
+                }else if cmd["paste_guide"]==true {
+                    match guide_import::clipboard_text() {
+                        Some(text)=>ui(&panel,&format!("pasteGuide({})",json!(text))),
+                        None=>ui(&panel,"feedback('没有可用的文本，请复制攻略链接或编号后重试。',false,true)"),
+                    }
+                }else if cmd["cancel_import"]==true {
+                    seq+=1;
+                    pending=None;
+                    offered=None;
+                    remote.take();
                 }else if cmd["refresh"]==true || cmd["import"].is_string(){
                     let (id,request)=if cmd["refresh"]==true {
                         let Some(id)=current["bd"].as_str() else{return;};
@@ -444,17 +494,50 @@ fn run() -> Result<()> {
                     offered=None;
                     seq+=1; let ticket=seq;
                     remote.take();
+                    pending=None;
+                    if cmd["online"]!=true {
+                        if let Request::Link(index)=&request {
+                            if let Some((b,saved))=shelf::open(&home,&id) {
+                                if index.is_none_or(|i|i<b["variants"].as_array().unwrap().len()){
+                                    guide_import::preview(&panel,ticket,&b,index.or(Some(saved)),true,false);
+                                    offered=Some((b,true));
+                                    return;
+                                }
+                            }
+                        }
+                    }
                     let view=planner_view(&mut context,&remote_window,proxy.clone(),ticket,&id);
-                    match view{Ok(view)=>{remote=Some(view);pending=Some(Pending{ticket,id,request,started:Instant::now()});message(&panel,"正在读取公开配装与词条目录…",true);},
+                    match view{Ok(view)=>{remote=Some(view);pending=Some(Pending{ticket,id,request,started:Instant::now()});message(&panel,"正在连接暗黑核，读取公开配装…",true);},
                         Err(e)=>{pending=None;build_error(&mut diagnostics,&panel,e);}}
                 }else if cmd["offer_ticket"].as_u64()==Some(seq){
-                    if let Some(b)=offered.take(){
-                        if let Some(i)=cmd["choose_index"].as_u64().map(|n|n as usize) {
-                            match engine.select(&b,i,true) {
-                                Ok(())=>{show(&panel,&engine,&b,i,false);current=b;},
-                                Err(e)=>{ui(&panel,"dismissOffer()");build_error(&mut diagnostics,&panel,e);}
+                    if let Some((b,cached))=offered.as_ref(){
+                        if let Some(i)=cmd["choose_index"].as_u64().and_then(|n|usize::try_from(n).ok()) {
+                            if b["variants"].get(i).is_none(){return;}
+                            if cmd["save_update"]==true && !cached && b["bd"]!=current["bd"] {
+                                if let Err(e)=guide_import::save_update(&home,b,i) {
+                                    ui(&panel,&format!("offerError({})",json!(e.to_string())));return;
+                                }
+                                show_shelf(&panel,&home,None);
+                                ui(&panel,&format!("updateBadge({},false);importDone('已保存到攻略库，当前配装保持不变')",b["bd"]));
+                            }else if cmd["favorite_only"]==true {
+                                match guide_import::favorite(&home,b,i,*cached) {
+                                    Ok(note)=>{show_shelf(&panel,&home,None);ui(&panel,&format!("importDone({})",json!(note)));},
+                                    Err(e)=>{ui(&panel,&format!("offerError({})",json!(e.to_string())));return;}
+                                }
+                            }else if *cached && current==*b && engine.saved_variant==Some(i) {
+                                ui(&panel,"importDone('当前已在使用这套方案')");
+                            }else{
+                                match engine.select(b,i,true) {
+                                    Ok(())=>{
+                                        last_text.clear();
+                                        if !cached {ui(&panel,&format!("updateBadge({},false)",b["bd"]));}
+                                        show(&panel,&engine,b,i,*cached);current=b.clone();
+                                    },
+                                    Err(e)=>{ui(&panel,&format!("offerError({})",json!(e.to_string())));return;}
+                                }
                             }
                         }else{ui(&panel,"dismissOffer()");}
+                        offered=None;
                     }
                 }else if let (Some(name),Some(checked),Some(bd))=(cmd["core_affix"].as_str(),cmd["checked"].as_bool(),current["bd"].as_str()) {
                     if cmd["bd"] != bd {return;}
@@ -483,24 +566,44 @@ fn run() -> Result<()> {
                     }
                 }
             }
+            Event::UserEvent(Action::ImportProgress(ticket, text))=>{
+                if pending.as_ref().is_some_and(|p|p.ticket==ticket) {
+                    message(&panel,text,true);
+                }
+            }
             Event::UserEvent(Action::Import(ticket,raw))=>{
                 let Some(Pending{id,request,..})=Pending::response(&mut pending,ticket) else{return;};
                 remote.take();
                 let result=(||->Result<()> {
                     let b=build_cache::imported(&home,&id,&raw)?;
-                    let Some(i)=request.resolve(&b,&current,engine.saved_variant.unwrap_or(0))? else{
-                        let names:Vec<_>=b["variants"].as_array().unwrap().iter().map(|v|&v["name"]).collect();
-                        ui(&panel,&format!("offerPlans({ticket},{},{},{},{},{})",json!(id),b["title"],json!(names),b["source"]["issues"],matches!(request,Request::Refresh)));
-                        offered=Some(b);
-                        return Ok(());
-                    };
-                    engine.select(&b,i,true)?;
-                    show(&panel,&engine,&b,i,false);current=b;Ok(())
+                    let index=request.resolve(&b,&current,engine.saved_variant.unwrap_or(0))?;
+                    let old=if current["bd"]==id {
+                        Some((current.clone(),engine.saved_variant.unwrap_or(0)))
+                    }else{shelf::open(&home,&id)};
+                    if let Some((previous,j))=old {
+                        let same=shelf::same_content(&previous,&b);
+                        ui(&panel,&format!("updateBadge({},{})",json!(id),!same));
+                        if same && (matches!(request,Request::Refresh)||matches!(request,Request::Link(None))){
+                            ui(&panel,"importDone('已检查，攻略内容没有变化')");
+                            return Ok(());
+                        }
+                        let selected=index.or_else(||guide_import::match_plan(&previous,j,&b));
+                        ui(&panel,&format!("previewGuide({ticket},{b},{},false,{},{previous},{j})",json!(selected),!same));
+                    }else{
+                        guide_import::preview(&panel,ticket,&b,index,false,false);
+                    }
+                    offered=Some((b,false));
+                    Ok(())
                 })();
                 if let Err(e)=result{build_error(&mut diagnostics,&panel,e);}
             }
             Event::MainEventsCleared if Instant::now()>=next_status=>{
                 next_status=Instant::now()+Duration::from_millis(400);
+                removed.retain(|(id,at)|{
+                    if at.elapsed()<Duration::from_secs(12){return true;}
+                    let _=shelf::purge_removed(&home,id);
+                    false
+                });
                 boss.tick(&panel);
                 if let Some(e)=engine.start_error.take() {
                     diagnostics.record(Level::Error,"desktop_overlay_start_failed",&e);

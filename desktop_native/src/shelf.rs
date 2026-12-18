@@ -27,10 +27,13 @@ pub fn open(home: &Path, id: &str) -> Option<(Value, usize)> {
 pub fn save(home: &Path, build: &Value, index: usize, snapshot: &[u8]) -> io::Result<()> {
     let id = build["bd"].as_str().unwrap_or_default();
     let file = path(home, id)?;
-    if !build_cache::complete(build)
-        && open(home, id).is_some_and(|(b, _)| build_cache::complete(&b))
-    {
-        return Ok(());
+    if let Some((old, _)) = open(home, id) {
+        if !build_cache::complete(build) && build_cache::complete(&old) {
+            return Ok(());
+        }
+        if !same_content(&old, build) {
+            archive(&file)?;
+        }
     }
     fs::create_dir_all(home.join("guides"))?;
     let mut bytes = serde_json::to_vec(&json!({
@@ -71,6 +74,8 @@ pub fn list(home: &Path) -> io::Result<Vec<Value>> {
             continue;
         }
         card["starred"] = json!(file.with_extension("star").is_file());
+        card["note"] = json!(fs::read_to_string(file.with_extension("note")).unwrap_or_default());
+        card["used"] = json!(time_ms(modified));
         cards.push((modified, card));
     }
     cards.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
@@ -93,6 +98,108 @@ pub fn star(home: &Path, id: &str, on: bool) -> io::Result<()> {
 }
 
 pub fn forget(home: &Path, id: &str) -> io::Result<()> {
-    star(home, id, false)?;
-    fs::remove_file(path(home, id)?)
+    let file = path(home, id)?;
+    fs::rename(&file, file.with_extension("removed"))
+}
+
+// Keep previous validated guide files, including the selected variant. The
+// separate star and note files belong to the guide, not a particular revision.
+const LIMIT: usize = 10;
+
+fn versions(file: &Path) -> io::Result<Vec<u64>> {
+    let prefix = format!("{}.v", file.file_stem().unwrap().to_string_lossy());
+    let mut stamps = Vec::new();
+    if file.parent().unwrap().exists() {
+        for e in fs::read_dir(file.parent().unwrap())? {
+            if let Some(n) = e?
+                .file_name()
+                .to_string_lossy()
+                .strip_prefix(&prefix)
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                stamps.push(n);
+            }
+        }
+    }
+    stamps.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(stamps)
+}
+fn time_ms(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+pub fn same_content(a: &Value, b: &Value) -> bool {
+    [
+        "bd",
+        "title",
+        "class",
+        "variants",
+        "gearEffects",
+        "gearMods",
+        "gearSockets",
+        "warplanCatalog",
+        "classCatalog",
+        "mercenaryCatalog",
+        "charmCatalog",
+        "paragonBoards",
+    ]
+    .iter()
+    .all(|k| a[*k] == b[*k])
+        && ["revision", "season", "channel", "issues"]
+            .iter()
+            .all(|k| a["source"][*k] == b["source"][*k])
+}
+fn archive(file: &Path) -> io::Result<()> {
+    let mut stamps = versions(file)?;
+    let stamp = time_ms(std::time::SystemTime::now()).max(stamps.first().copied().unwrap_or(0) + 1);
+    atomic_bytes(&file.with_extension(format!("v{stamp}")), &fs::read(file)?)?;
+    stamps.insert(0, stamp);
+    for n in stamps.into_iter().skip(LIMIT) {
+        fs::remove_file(file.with_extension(format!("v{n}")))?;
+    }
+    Ok(())
+}
+pub fn history(home: &Path, id: &str) -> io::Result<Vec<Value>> {
+    let file = path(home, id)?;
+    let mut result = Vec::new();
+    for stamp in versions(&file)? {
+        if let Some((b, i)) = version(home, id, stamp) {
+            result.push(json!({"stamp":stamp,"name":b["variants"][i]["name"],"revision":b["source"]["revision"],"season":b["source"]["season"],"variant":i}));
+        }
+    }
+    Ok(result)
+}
+pub fn version(home: &Path, id: &str, stamp: u64) -> Option<(Value, usize)> {
+    let bytes = fs::read(path(home, id).ok()?.with_extension(format!("v{stamp}"))).ok()?;
+    let split = bytes.iter().position(|b| *b == b'\n')?;
+    build_cache::decode(home, &bytes[split + 1..], false).filter(|(b, _)| b["bd"] == id)
+}
+pub fn note(home: &Path, id: &str, text: &str) -> io::Result<()> {
+    let file = path(home, id)?;
+    if !file.exists() || text.chars().count() > 160 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    atomic_bytes(&file.with_extension("note"), text.as_bytes())
+}
+pub fn undo(home: &Path, id: &str) -> io::Result<()> {
+    let file = path(home, id)?;
+    if file.exists() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(file.with_extension("removed"), file)
+}
+
+pub fn purge_removed(home: &Path, id: &str) -> io::Result<()> {
+    let file = path(home, id)?;
+    fs::remove_file(file.with_extension("removed"))?;
+    if !file.exists() {
+        for ext in ["note", "star"] {
+            let _ = fs::remove_file(file.with_extension(ext));
+        }
+        for stamp in versions(&file)? {
+            fs::remove_file(file.with_extension(format!("v{stamp}")))?;
+        }
+    }
+    Ok(())
 }

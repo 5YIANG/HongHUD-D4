@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: http://hudart.localhost; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: http://hudart.localhost; font-src 'self' http://hudart.localhost; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>HongHUD · 洪哥暗黑4助手</title>
 <style>/* PANEL_CSS */</style>
 </head>
@@ -12,8 +12,7 @@
   <button id="shelf-toggle" class="quiet" aria-controls="shelf" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>攻略库</button>
   <div class="brand"><img class="app-icon" src="data:image/svg+xml;base64,__BRAND_ICON__" alt=""><div><img class="wordmark" src="data:image/svg+xml;base64,__WORDMARK__" alt="HongHUD"><small>洪哥暗黑4助手</small></div></div>
   <button id="boss-btn" aria-haspopup="dialog" aria-controls="boss-dialog" title="查看世界 Boss 时间表和提醒设置">
-    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20q2 3 4 0M12 1v2"/></svg>
-    世界 Boss <strong id="boss-clock">--:--:--</strong>
+    <img id="boss-icon" alt=""><span>世界 Boss <em>倒计时</em></span><strong id="boss-clock">--:--:--</strong>
   </button>
   <div class="brand-side"><span id="highlight" hidden><kbd>F9</kbd> <span id="visibility">高亮状态待确认</span></span><span class="version">__APP_VERSION__</span><button class="quiet" id="update-btn">检查更新</button><button class="quiet" id="settings-btn" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>设置</button></div>
 </header>
@@ -21,9 +20,9 @@
 <div class="workspace">
 <aside id="shelf" aria-label="本机攻略库">
   <div class="shelf-heading"><h2>我的攻略</h2><span id="shelf-count">0</span><button id="only-stars" aria-pressed="false" aria-label="只看收藏" title="只看收藏">☆</button><button id="shelf-close" aria-label="关闭攻略库">×</button></div>
-  <button id="replace" class="primary" aria-expanded="false" aria-controls="importer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>导入攻略</button>
+  <button id="replace" class="primary" aria-expanded="false" aria-controls="import-dialog" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>导入攻略</button>
   <div class="finder"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/></svg><input type="search" id="guide-search" placeholder="搜索攻略、编号或方案" aria-label="搜索攻略"></div>
-  <div class="filters"><select id="guide-class" aria-label="筛选职业"><option value="">全部职业</option></select></div>
+  <div class="filters"><select id="guide-class" aria-label="筛选职业"><option value="">全部职业</option></select><select id="guide-season" aria-label="筛选赛季"><option value="">全部赛季</option></select></div>
   <p id="shelf-error" role="alert" hidden></p>
   <div id="guide-list"></div>
   <div id="shelf-empty"><p id="empty-shelf-text">导入后自动保存到本机</p><button class="quiet" id="clear-filters" hidden>清除筛选</button></div>
@@ -35,7 +34,8 @@
     <div class="hero-copy"><div class="eyebrow"><span id="source">暗黑核配装</span><button id="star-current" hidden aria-pressed="false">☆ 收藏</button></div><h1 id="headline">建立你的攻略库</h1></div>
     <div id="active" class="variant-bar" hidden>
       <div class="variant-select"><label for="variants">当前方案</label><select id="variants"></select></div>
-      <button id="refresh" class="quiet">刷新攻略</button>
+      <button id="refresh" class="quiet">检查更新</button>
+      <button id="versions" class="quiet">历史版本</button>
       <button id="restore" class="quiet" hidden></button>
     </div>
   <section id="snapshot" hidden aria-label="配装来源">
@@ -46,19 +46,29 @@
     </details>
   </section>
   </section>
-  <section id="importer" class="surface">
-    <form id="form">
-      <div class="section-heading"><label for="entry">暗黑核编号或分享链接</label><button type="button" id="cancel-import" class="quiet" hidden>取消</button></div>
-      <div class="entry-row"><input id="entry" placeholder="例如 25BM" maxlength="512" required autocomplete="off" spellcheck="false" aria-describedby="feedback"><button id="go" class="primary">读取攻略</button></div>
-      <p id="feedback" role="status">支持暗黑核公开配装，首次导入需要联网。</p>
-    </form>
-  </section>
-  <section id="offer" class="surface" aria-labelledby="offer-title" hidden>
-    <div class="section-heading"><h2 id="offer-title" tabindex="-1"></h2><button class="quiet" id="offer-back">返回</button></div>
-    <p id="offer-note"></p><div id="offer-options"></div>
-  </section>
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <header class="import-head"><h2 id="import-title">导入攻略</h2><button id="cancel-import" aria-label="关闭导入">×</button></header>
+    <section id="importer">
+      <form id="form">
+        <label for="entry">暗黑核攻略链接或编号</label>
+        <div class="entry-row"><input id="entry" placeholder="例如 25BM，或粘贴分享文本" maxlength="16384" required autocomplete="off" spellcheck="false" aria-describedby="feedback"><button type="button" id="paste-guide" class="secondary">粘贴</button></div>
+        <div id="paste-list" hidden></div>
+        <p id="feedback" role="status"></p>
+        <div class="import-actions"><button type="button" class="secondary" id="abort-guide">取消</button><button id="go" class="primary">读取攻略</button></div>
+      </form>
+    </section>
+    <section id="offer" hidden>
+      <div id="offer-meta"><div id="offer-seal"></div><div><h3 id="offer-title" tabindex="-1"></h3><p id="offer-source"></p></div></div>
+      <div id="offer-note" role="status"></div>
+      <div id="diff-box" hidden></div>
+      <div id="offer-options" aria-label="选择方案"></div>
+      <div class="import-actions"><button class="quiet" id="offer-back">返回</button><button id="offer-online" class="quiet">重新联网读取</button><button id="offer-save" class="secondary">仅收藏</button><button id="offer-use" class="primary">导入并使用</button></div>
+    </section>
+  </dialog>
+  <dialog id="guide-tools" class="surface"><div class="section-heading"><h2 id="tools-title"></h2><button id="tools-close" aria-label="关闭攻略操作">×</button></div><div id="tools-content"></div></dialog>
+  <div id="import-toast" hidden role="status"></div>
   <section id="welcome" class="surface">
-    <h2>游戏内高亮</h2>
+    <button class="primary" id="first-import">导入暗黑核攻略　Ctrl + V</button><h2>游戏内高亮</h2>
     <dl class="guide"><div><dt>装备</dt><dd>悬停背包或仓库装备，查看目标词条。</dd></div><div><dt>技能树</dt><dd>打开技能页，查看攻略选用的节点。</dd></div><div><dt>巅峰盘</dt><dd>打开盘面，查看节点、雕文与接门。</dd></div><div><dt>战争计划</dt><dd>按右侧分支查看攻略加点图和目标点数。</dd></div></dl>
   </section>
   <section id="library" hidden aria-label="浏览当前攻略">
@@ -66,13 +76,16 @@
       <button role="tab" id="tab-gear" data-page="gear" aria-controls="reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7L8 3H16L20 7V16L12 22L4 16Z M4 7L12 12L20 7 M12 12V22 M8 3L12 8L16 3"/></svg>装备 <small></small></button>
       <button role="tab" id="tab-skills" data-page="skills" aria-controls="reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2L15 9L22 12L15 15L12 22L9 15L2 12L9 9Z M12 8L12 16 M8 12H16"/></svg>技能树 <small></small></button>
       <button role="tab" id="tab-boards" data-page="boards" aria-controls="reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2L21 7V17L12 22L3 17V7Z M3 7L12 12L21 7 M12 12V22 M12 2V7"/></svg>巅峰盘 <small></small></button>
+      <button role="tab" id="tab-merc" data-page="merc" aria-controls="reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6V12Q4 19 12 22Q20 19 21 12V6Z M12 6V18M7 10H17"/></svg>佣兵 <small></small></button>
       <button role="tab" id="tab-warplan" data-page="warplan" aria-controls="reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 22V3 M5 4Q9 1 13 4T21 4L18 9L21 14Q17 17 13 14T5 14"/></svg>战争计划 <small></small></button>
     </div>
     <div id="reader" role="tabpanel" aria-labelledby="tab-gear">
-      <div class="section-heading"><h2 id="list-title"></h2><span id="context-hint"></span></div>
+      <div class="section-heading"><h2 id="list-title"></h2><span id="context-hint"></span>
+        <div id="gear-modes" hidden><button id="overview" aria-pressed="true">角色总览</button><button id="compare" aria-pressed="false">词条对照</button></div>
+      </div>
       <p id="class-hint" hidden></p>
       <div id="atlas" hidden></div>
-      <div class="gear-grid"><div id="slots"></div><div id="detail-host"></div></div>
+      <div class="gear-grid"><div id="slots"></div><div id="detail-host"></div><aside id="talisman" aria-label="护身符" hidden></aside></div>
       <p id="empty" class="surface" hidden></p>
     </div>
   </section>

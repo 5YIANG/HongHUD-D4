@@ -19,7 +19,7 @@
 
 2026-12-14，25BM 第 5 套在隔离 WebView2 中通过 offline_panel_webview，验证 12 件装备、60 条目标、职业徽章和详情图片解码。Chromium 离线回放 55 套 × 3 档，另验证头盔两枚插入物、Esc 返回徽章和勾选消息。未改玩家配置。仅有威能时显示部位图，旧攻略同名物品无法区分时不猜插孔。
 
-[资源索引](../data/panel-index.json)每行组依次记录偏移、长度和出处。976 个图像条目来自暴雪职业页、暗黑核静态资源和已有本地模板，按原始响应字节拼接为 panel.pack。panel-meta.json 使用暗黑核 74415 目录中的暗金物品、雕文和战争计划条目。测试 offline_art_is_complete_and_local 检查包边界和无效路径。
+[资源索引](../data/panel-index.json)记录偏移、长度和客户端出处。图片和字体按内容去重，版本和摘要见[资源清单](../data/panel-assets.json)。测试 offline_art_is_complete_and_local 检查包边界和无效路径。更新与验收流程见[正式面板预览](panel-preview.md)。
 
 ## 助手技能树全图
 
