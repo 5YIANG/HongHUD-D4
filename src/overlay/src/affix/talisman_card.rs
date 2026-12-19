@@ -248,6 +248,7 @@ pub(super) fn finish(job: &ScanJob, lines: &[Line], plan: &Plan) -> ScanOutcome 
         slot: r.role,
         title: r.name,
         rows,
+        prism_rows: Vec::new(),
         effect_details: vec![summary.clone()],
         talisman_summary: Some(summary),
         stats: vec![],

@@ -20,6 +20,7 @@ mod motion;
 mod overlay;
 mod paragon;
 mod paragon_surface;
+mod prism_icons;
 mod rim_dump;
 mod scene;
 mod skill_search;

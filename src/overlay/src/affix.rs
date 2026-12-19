@@ -22,6 +22,105 @@ const LOCATE_WHILE_TRACKING: Duration = Duration::from_millis(100);
 const MAX_OPENING_WAIT: Duration = Duration::from_millis(85);
 const MAX_ATTEMPTS: u8 = 2;
 
+// S16 Horadric Cube "shaping" tuning prisms: each affix can only be rolled
+// from a fixed pool of prisms. The table is embedded so deployment never
+// depends on an extra data file being copied.
+#[derive(Deserialize)]
+struct PrismData {
+    #[allow(dead_code)]
+    version: u32,
+    entries: Vec<(String, Vec<String>)>,
+}
+
+struct PrismTable {
+    // Normalized affix name -> prism short names, in source order.
+    entries: Vec<(String, Vec<char>, Vec<String>)>,
+}
+
+static PRISM_TABLE: OnceLock<PrismTable> = OnceLock::new();
+
+fn prism_table() -> &'static PrismTable {
+    PRISM_TABLE.get_or_init(|| {
+        let data: PrismData = serde_json::from_str(include_str!("../../../data/prisms.json"))
+            .expect("embedded prisms.json must be valid");
+        let mut entries = Vec::with_capacity(data.entries.len());
+        for (name, prisms) in data.entries {
+            let normalized = prism_name(&name);
+            if normalized.is_empty() {
+                continue;
+            }
+            let chars: Vec<char> = normalized.chars().collect();
+            entries.push((normalized, chars, prisms));
+        }
+        PrismTable { entries }
+    })
+}
+
+// Strip the variable part of a prism pool label ("+X% 攻击速度" -> "攻击速度").
+// Keep only CJK letters so the placeholder X in the source table and the
+// digits in OCR readings are both dropped.
+fn prism_name(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphabetic() && !c.is_ascii())
+        .collect()
+}
+
+// Game OCR uses different terms than the source table for a few affixes
+// (e.g. 增幅 vs 增倍, 攻击次数 vs 攻击速度). Map game readings onto the
+// canonical table name before matching.
+fn prism_alias(name: &str) -> &str {
+    match name {
+        "攻击次数" => "攻击速度",
+        "暴击伤害增幅" => "暴击伤害增倍",
+        "暗影伤害增幅" => "暗影伤害增倍",
+        "火焰伤害增幅" => "火焰伤害增倍",
+        "冰霜伤害增幅" => "冰霜伤害增倍",
+        "闪电伤害增幅" => "闪电伤害增倍",
+        "物理伤害增幅" => "物理伤害增倍",
+        "毒素伤害增幅" => "毒素伤害增倍",
+        "神圣伤害增幅" => "神圣伤害增倍",
+        "全伤害增幅" => "全伤害增倍",
+        "持续性伤害增幅" => "持续性伤害增倍",
+        "易伤伤害增幅" => "易伤伤害增倍",
+        _ => name,
+    }
+}
+
+// Given an OCR affix reading, return the prism short names that can roll it.
+fn prisms_for(text: &str) -> Vec<String> {
+    let normalized = prism_name(text);
+    let observed = prism_alias(&normalized);
+    if observed.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<char> = observed.chars().collect();
+    let table = prism_table();
+    // Exact normalized match first.
+    if let Some(entry) = table.entries.iter().find(|(name, _, _)| name == observed) {
+        return entry.2.clone();
+    }
+    // Fall back to the same fuzzy glyph matching used for build affixes.
+    let mut found: Option<&Vec<String>> = None;
+    for (_, known, prisms) in &table.entries {
+        if near_affix(&chars, known, false) {
+            if found.is_some() {
+                return Vec::new(); // ambiguous -> do not label
+            }
+            found = Some(prisms);
+        }
+    }
+    found.cloned().unwrap_or_default()
+}
+
+// A prism can only tune a rolled affix. Inherent/base stats such as
+// "3,506 护甲值" are plain numbers with no roll marker, so exclude them even
+// though their name matches a prism pool. Rolled affixes carry a value
+// prefix (+/x/X/×), a [min-max] range or a % sign; descriptive rolls may hold
+// the + mid-sentence (e.g. "每 10 次击杀获得 +1 愤怒").
+fn has_tuning_marker(trimmed: &str) -> bool {
+    trimmed.contains(['+', '×', '%', '[']) || trimmed.starts_with(['x', 'X'])
+}
+
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AffixStyle {
@@ -71,6 +170,9 @@ pub struct AffixView {
     pub slot: String,
     pub title: String,
     pub rows: Vec<RectI>,
+    // (affix row rect, prism short names) for every affix we can recognize,
+    // independent of whether it is a build target.
+    pub prism_rows: Vec<(RectI, String)>,
     pub stats: Vec<(usize, String, bool)>, // Row index, normalized name, core selection.
     rolls: Vec<comparison::Roll>,
     changes: Vec<comparison::Change>,
@@ -201,6 +303,9 @@ impl AffixView {
             *row = translated(*row, offset);
         }
         for row in &mut self.rows {
+            *row = translated(*row, offset);
+        }
+        for (row, _) in &mut self.prism_rows {
             *row = translated(*row, offset);
         }
     }
@@ -1950,6 +2055,7 @@ fn match_tooltip(
             .map_or_else(|| target.slot.clone(), |check| check.expected.into()),
         title: title_name,
         rows,
+        prism_rows: Vec::new(),
         stats: Vec::new(),
         rolls: Vec::new(),
         changes: Vec::new(),
@@ -2177,6 +2283,21 @@ fn match_core_rows(
         let mut raw = line
             .text
             .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '×' && c != '+');
+        // Tuning-prism caption: label every recognizable affix with the
+        // prism(s) that can roll it, independent of build-target matching.
+        // Match on the full reading BEFORE the numeric-prefix filter below so
+        // descriptive affixes whose text precedes the value (e.g.
+        // "每 10 次击杀获得 +1 愤怒") are labeled too. Keep the caption in the
+        // blank space after the affix text so long rolls are never covered.
+        let prisms = if has_tuning_marker(raw) { prisms_for(raw) } else { Vec::new() };
+        if !prisms.is_empty() {
+            let mut cap = mark_row(left, line.rect, height);
+            let free_x = line.rect.x + line.rect.w + scaled(6.0);
+            let row_right = cap.x + cap.w;
+            cap.w = (row_right - free_x).max(0);
+            cap.x = free_x;
+            view.prism_rows.push((cap, prisms.join(" ")));
+        }
         if !raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×')) {
             // The affix icon can be recognized as a letter or a Chinese
             // character directly before the value (for example "I。+6,565").
@@ -3150,6 +3271,7 @@ mod tests {
         let stamp = content_stamp(frame, size.0, size.1, row, size.1);
         let view = AffixView {
             slot: "手套".into(), title: title.into(), rows: vec![row],
+            prism_rows: Vec::new(),
             stats: Vec::new(), weapon_type: None, missing: Vec::new(), unresolved: 0,
             rolls: Vec::new(),
             changes: Vec::new(),
@@ -3738,5 +3860,37 @@ mod tests {
         assert_eq!(result.rows.len(), 2);
         assert_eq!(result.missing, ["生命上限", "护甲值"]);
         assert!(result.missing_is_known());
+    }
+
+    #[test]
+    fn prism_table_labels_affixes_with_their_pools() {
+        // Core pools, exact normalized names.
+        assert_eq!(prisms_for("+2,565 生命上限"), ["保护"]);
+        assert_eq!(prisms_for("+270 攻击速度"), ["侵略"]);
+        // Game OCR terms mapped onto the source table's wording.
+        assert_eq!(prisms_for("x42% 暴击伤害增幅"), ["侵略"]);
+        assert_eq!(prisms_for("+270 攻击次数"), ["侵略"]);
+        // Descriptive affixes whose text precedes the value still match.
+        assert_eq!(prisms_for("每 10 次击杀获得 +1 愤怒"), ["资源"]);
+        // Cross-pool affixes list every prism.
+        assert_eq!(prisms_for("+X 点敏捷"), ["侵略", "娴熟"]);
+        assert_eq!(prisms_for("+X 生命回复"), ["保护", "实用"]);
+        assert_eq!(prisms_for("+X 点全元素抗性"), ["保护", "多彩"]);
+        // Unrelated text gets no caption.
+        assert!(prisms_for("需要等级 100").is_empty());
+        assert!(prisms_for("每层压制伤害").is_empty());
+    }
+
+    #[test]
+    fn inherent_base_stats_get_no_prism_caption() {
+        // Bare inherent stats are plain numbers with no roll marker: skip them
+        // even though the name matches a pool (base armor is not tunable).
+        assert!(!has_tuning_marker("3,506 护甲值"));
+        assert!(!has_tuning_marker("2,805 护甲值"));
+        // Rolled/tempered affixes carry a prefix, range or percent marker.
+        assert!(has_tuning_marker("+2,958 护甲值 [1,963 - 2,500]"));
+        assert!(has_tuning_marker("+1,545 生命上限 [1,226 - 1,450]"));
+        assert!(has_tuning_marker("x42% 暴击伤害增幅"));
+        assert!(has_tuning_marker("每 10 次击杀获得 +1 愤怒"));
     }
 }

@@ -15,11 +15,11 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_BITMAP_PROPERTIES,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
@@ -207,6 +207,8 @@ pub struct Direct2DOverlay {
     alt_down: bool,
     alt_tap: bool,
     pub rim_records: Vec<RimRecord>,
+    // Lazily-created Direct2D bitmaps for tuning-prism badge icons.
+    prism_bitmaps: std::cell::RefCell<std::collections::HashMap<&'static str, ID2D1Bitmap>>,
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -778,6 +780,7 @@ impl Direct2DOverlay {
                 variant_idx: 0,
                 num_variants,
                 rim_records: Vec::new(),
+                prism_bitmaps: std::cell::RefCell::new(std::collections::HashMap::new()),
                 hellwyrm: Default::default(),
                 affix_style: AffixStyle::default(),
                 affix_details: false,
@@ -1027,6 +1030,42 @@ impl Direct2DOverlay {
         }
     }
 
+    // Lazily decode + upload a tuning-prism badge into a D2D bitmap.
+    fn prism_bitmap(&self, name: &'static str) -> Option<ID2D1Bitmap> {
+        if let Some(bmp) = self.prism_bitmaps.borrow().get(name) {
+            return Some(bmp.clone());
+        }
+        let (rgba, w, h) = crate::prism_icons::decode(name)?;
+        // D2D target is B8G8R8A8_UNORM with premultiplied alpha. Swap R/B and
+        // premultiply so translucent edges blend correctly.
+        let mut bgra = Vec::with_capacity(rgba.len());
+        for px in rgba.chunks_exact(4) {
+            let a = px[3] as u16;
+            bgra.extend_from_slice(&[
+                ((px[2] as u16 * a / 255) as u8),
+                ((px[1] as u16 * a / 255) as u8),
+                ((px[0] as u16 * a / 255) as u8),
+                px[3],
+            ]);
+        }
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width: w, height: h };
+        let bmp = unsafe {
+            self.d2d_rt
+                .CreateBitmap(size, Some(bgra.as_ptr() as *const _), w * 4, &props)
+                .ok()?
+        };
+        self.prism_bitmaps.borrow_mut().insert(name, bmp.clone());
+        Some(bmp)
+    }
+
     fn resize_surface(&mut self, width: i32, height: i32) -> windows::core::Result<()> {
         if (self.width, self.height) == (width, height) {
             return Ok(());
@@ -1107,12 +1146,16 @@ impl Direct2DOverlay {
             .map(|view| view.captions(self.width, self.height)).unwrap_or_default();
 
         let font_px = (18.0 * m.scale).clamp(12.0, 24.0).round() as i32;
+        let has_prism_captions = self.visible
+            && affixes.iter().flatten().any(|v| !v.prism_rows.is_empty());
         if warplan.is_some() && self.visible {
             self.ensure_skill_font((self.height / 80).clamp(11, 24));
         } else if (paragon.is_some() || feedback.assignment.is_some()) && self.visible {
             self.ensure_skill_font(15);
         } else if self.visible && m.locked {
             self.ensure_skill_font(font_px);
+        } else if has_prism_captions {
+            self.ensure_skill_font((13.0 * m.scale).clamp(11.0, 18.0).round() as i32);
         }
 
         unsafe {
@@ -1633,6 +1676,41 @@ impl Direct2DOverlay {
                     &D2D_RECT_F { left: left - 5.0 * scale, top: top + 2.0, right: left - 2.0 * scale, bottom: bottom - 2.0 },
                     brush,
                 );
+            }
+        }
+        // Tuning-prism icons sit in the blank space to the right of each
+        // affix roll, one badge per prism, side by side. Icons are scaled to
+        // the affix row height and right-aligned inside the remaining gap.
+        for (row, prisms) in &view.prism_rows {
+            let row_h = row.h as f32;
+            if row_h <= 1.0 {
+                continue;
+            }
+            let mut right = (row.x + row.w) as f32;
+            // Right-to-left so the first prism ends up leftmost.
+            for name in prisms.split_whitespace().rev() {
+                let key: &'static str = match name {
+                    "侵略" => "侵略", "保护" => "保护", "资源" => "资源",
+                    "实用" => "实用", "多彩" => "多彩", "娴熟" => "娴熟",
+                    _ => continue,
+                };
+                let Some(bmp) = self.prism_bitmap(key) else { continue };
+                let size = unsafe { bmp.GetSize() };
+                let icon_w = row_h * (size.width as f32 / size.height as f32);
+                let top = row.y as f32;
+                let dst = D2D_RECT_F {
+                    left: right - icon_w,
+                    top,
+                    right,
+                    bottom: top + row_h,
+                };
+                unsafe {
+                    self.d2d_rt.DrawBitmap(
+                        &bmp, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+                right -= icon_w + 2.0;
             }
         }
     }
