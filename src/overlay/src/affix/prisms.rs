@@ -179,7 +179,7 @@ mod tests {
             let bottom = height as i32 * 3 / 5;
             let crop = RectI {
                 x: 0,
-                y: bottom - 137,
+                y: bottom - 169,
                 w: 800,
                 h: 400,
             };
@@ -196,7 +196,7 @@ mod tests {
                 ("+3怒气回复", 120),
                 ("I。+6,565 生命上限", 170),
                 ("+2,524护甲值[1,250-2,000]", 160),
-                ("+35 点敏捷", 740),
+                ("+1,803 点冰霜抗性[1,800-2,274]", 740),
                 ("需要等级 60", 120),
             ]
             .into_iter()
@@ -220,14 +220,15 @@ mod tests {
             .unwrap()
             .views
             .remove(0);
-            assert_eq!(view.prism_rows.len(), 2, "{height}: {:?}", view.prism_rows);
+            assert_eq!(view.prism_rows.len(), 3, "{height}: {:?}", view.prism_rows);
             assert_eq!(view.prism_rows[0].1, [2533718]);
             assert_eq!(view.prism_rows[1].1, [2533715]);
+            assert_eq!(view.prism_rows[2].1, [2533715, 2533724]);
             assert!(view.rows.iter().all(|r| r.y + r.h + 2 <= bottom));
             assert!(view.highlighted_rows().any(|r| r.y + r.h + 2 > bottom));
-            let before = view.prism_rows[1].0;
+            let before = view.prism_rows[2].0;
             view.translate((11, -60));
-            let after = view.prism_rows[1].0;
+            let after = view.prism_rows[2].0;
             assert_eq!((after.x, after.y), (before.x + 11, before.y - 60));
             assert!(view.highlighted_rows().all(|r| r.y + r.h + 2 <= bottom));
         }

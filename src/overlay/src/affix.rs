@@ -2432,13 +2432,7 @@ fn match_core_rows(
         }
         // Use the same cleaned prefix for target and non-target rows.
         if let Some(pool) = prisms::for_roll(raw, job, left, line) {
-            let mut cap = mark_row(left, line.rect, height);
-            let free_x = line.rect.x + line.rect.w + scaled(6.0);
-            cap.w = cap.x + cap.w - free_x;
-            cap.x = free_x;
-            if cap.w > 0 {
-                view.prism_rows.push((cap, pool));
-            }
+            view.prism_rows.push((mark_row(left, line.rect, height), pool));
         }
         if !raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×')) {
             continue;

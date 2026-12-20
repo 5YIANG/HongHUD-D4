@@ -1,9 +1,5 @@
 pub const GAP: f32 = 2.0;
 
-pub fn fits(available: i32, width: f32, count: usize) -> bool {
-    count > 0 && width + (count - 1) as f32 * GAP <= available as f32
-}
-
 fn icon_bytes(sno_item: u32) -> Option<&'static [u8]> {
     Some(match sno_item {
         2533710 => include_bytes!("../../../data/prism_icons/2533710.webp"),
@@ -69,12 +65,5 @@ mod tests {
             assert!(w > 0 && h > 0);
         }
         assert!(decode(2533731).is_none());
-    }
-
-    #[test]
-    fn prism_pool_needs_space_for_every_icon() {
-        assert!(!fits(0, 12.0, 1));
-        assert!(!fits(38, 37.0, 2));
-        assert!(fits(39, 37.0, 2));
     }
 }

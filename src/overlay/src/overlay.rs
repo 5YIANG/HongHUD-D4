@@ -1747,25 +1747,14 @@ impl Direct2DOverlay {
                 );
             }
         }
-        // Tuning-prism icons sit in the blank space to the right of each
-        // affix roll, one badge per prism, side by side. Icons are scaled to
-        // the affix row height and right-aligned inside the remaining gap.
+        // Anchor the full pool to the row edge, even over a long value range.
         for (row, prisms) in &view.prism_rows {
             let row_h = row.h as f32;
-            if row_h <= 1.0 {
-                continue;
-            }
-            // Never show a partial pool or cover text when space is tight.
-            let Some(width) = prisms.iter().try_fold(0.0, |w, &sno| {
-                Some(w + row_h * self.prism_ratio(sno)?)
-            }) else { continue };
-            if !crate::prism_icons::fits(row.w, width, prisms.len()) {
-                continue;
-            }
-            let icons = self.prism_bitmaps.borrow();
             let mut right = (row.x + row.w) as f32;
-            for sno in prisms.iter().rev() {
-                let (bmp, ratio) = &icons[sno];
+            for &sno in prisms.iter().rev() {
+                let Some(ratio) = self.prism_ratio(sno) else { continue };
+                let icons = self.prism_bitmaps.borrow();
+                let (bmp, _) = &icons[&sno];
                 let icon_w = row_h * ratio;
                 let top = row.y as f32;
                 let dst = D2D_RECT_F {
