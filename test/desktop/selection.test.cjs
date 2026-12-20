@@ -277,15 +277,15 @@ if (process.env.D4_IMPORT_EXPORT) test('render all exported sessions offline in 
     await page.evaluate(() => diagnosticsSettings({enabled:false, maxMb:2, path:'diagnostics.jsonl'}));
     await page.click('#settings-btn');
     const details = page.locator('#always-show-details');
-    assert.equal(await details.isChecked(), false);
-    await details.check();
-    assert.equal(await details.isDisabled(), true);
-    await page.evaluate(() => diagnosticsSettings({enabled:false, maxMb:2, path:'diagnostics.jsonl', alwaysShowDetails:true}));
     assert.equal(await details.isChecked(), true);
+    await details.uncheck();
+    assert.equal(await details.isDisabled(), true);
+    await page.evaluate(() => diagnosticsSettings({enabled:false, maxMb:2, path:'diagnostics.jsonl', alwaysShowDetails:false}));
+    assert.equal(await details.isChecked(), false);
     assert.ok(await page.locator('#settings').evaluate(d => d.scrollWidth <= d.clientWidth));
     await page.click('#settings button');
     await page.click('#settings-btn');
-    assert.equal(await details.isChecked(), true);
+    assert.equal(await details.isChecked(), false);
     await page.click('#settings button');
     let branches = 0, targets = 0, points = 0;
     for (const file of files) {

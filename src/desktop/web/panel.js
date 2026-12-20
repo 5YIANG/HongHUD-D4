@@ -2411,7 +2411,7 @@ const diagnosticsLimit = $('diagnostics-max-mb');
 const miniMapCheck = $('hellwyrm-minimap');
 const worldMapCheck = $('hellwyrm-world');
 const settingsInputs = [detailsCheck, miniMapCheck, worldMapCheck, diagnosticsCheck, diagnosticsLimit];
-function diagnosticsSettings({enabled, maxMb, path, error, alwaysShowDetails = false, hellwyrmAvailable = false, hellwyrmMinimap = true, hellwyrmWorld = true}) {
+function diagnosticsSettings({enabled, maxMb, path, error, alwaysShowDetails = true, hellwyrmAvailable = false, hellwyrmMinimap = true, hellwyrmWorld = true}) {
   $('hellwyrm-options').disabled = !hellwyrmAvailable;
   $('hellwyrm-unavailable').hidden = hellwyrmAvailable;
   $('hellwyrm-help').hidden = !hellwyrmAvailable;

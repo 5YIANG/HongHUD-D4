@@ -35,7 +35,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            always_show_details: false,
+            always_show_details: true,
             hellwyrm: HellwyrmSettings::default(),
             preference: None,
             max_mb: DEFAULT_MAX_MB,
@@ -46,7 +46,7 @@ impl Default for Settings {
 impl Settings {
     pub fn from_document(document: &Value) -> Self {
         Self {
-            always_show_details: document[DETAILS_KEY].as_bool().unwrap_or(false),
+            always_show_details: document[DETAILS_KEY].as_bool().unwrap_or(true),
             hellwyrm: HellwyrmSettings {
                 minimap: document[MINI_KEY].as_bool().unwrap_or(true),
                 world: document[WORLD_KEY].as_bool().unwrap_or(true),
@@ -77,6 +77,18 @@ pub fn valid_max_mb(value: &Value) -> Option<usize> {
     match value.as_u64()? {
         mb @ (1 | 2 | 5 | 10) => Some(mb as usize),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn equipment_details_default_on_and_respect_an_explicit_opt_out() {
+    use serde_json::json;
+    assert!(Settings::default().always_show_details);
+    assert!(Settings::from_document(&json!({"perf_telemetry": false})).always_show_details);
+    for value in [false, true] {
+        let saved = json!({(DETAILS_KEY): value});
+        assert_eq!(Settings::from_document(&saved).always_show_details, value);
     }
 }
 
