@@ -39,11 +39,41 @@ pub fn save(home: &Path, build: &Value, index: usize, snapshot: &[u8]) -> io::Re
     let mut bytes = serde_json::to_vec(&json!({
         "id":id, "title":build["title"], "class":build["class"],
         "season":build["source"]["season"], "variant":index,
+        "url":build["source"]["url"], "platform":build["source"]["platform"],
         "name":build["variants"][index]["name"], "complete":build_cache::complete(build)
     }))?;
     bytes.push(b'\n');
     bytes.extend_from_slice(snapshot);
-    atomic_bytes(&file, &bytes)
+    // Freeze the legacy order before a selection rewrites the snapshot timestamp.
+    if !home.join("guides/order.json").exists() {
+        list(home)?;
+    }
+    let new = !file.exists();
+    atomic_bytes(&file, &bytes)?;
+    if new {
+        let mut rows = order(home)?;
+        if !rows.iter().any(|(key, _)| key == id) {
+            let first = rows.partition_point(|(_, star)| *star);
+            rows.insert(first, (id.to_owned(), false));
+            store_order(home, &rows)?;
+        }
+    }
+    Ok(())
+}
+
+// One atomic file keeps grouping and position together, including during undo.
+type Order = Vec<(String, bool)>;
+
+fn order(home: &Path) -> io::Result<Order> {
+    match fs::read(home.join("guides/order.json")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn store_order(home: &Path, rows: &Order) -> io::Result<()> {
+    atomic_bytes(&home.join("guides/order.json"), &serde_json::to_vec(rows)?)
 }
 
 pub fn list(home: &Path) -> io::Result<Vec<Value>> {
@@ -51,7 +81,10 @@ pub fn list(home: &Path) -> io::Result<Vec<Value>> {
     if !dir.exists() {
         return Ok(Vec::new());
     }
-    let mut cards = Vec::new();
+    let mut rows = order(home)?;
+    let known: std::collections::HashSet<_> = rows.iter().map(|(id, _)| id.as_str()).collect();
+    let mut cards = std::collections::HashMap::new();
+    let mut added = Vec::new();
     for entry in fs::read_dir(dir)? {
         let file = entry?.path();
         if file.extension().is_none_or(|ext| ext != "guide") {
@@ -73,28 +106,53 @@ pub fn list(home: &Path) -> io::Result<Vec<Value>> {
         if path(home, id).ok().as_ref() != Some(&file) {
             continue;
         }
-        card["starred"] = json!(file.with_extension("star").is_file());
+        let id = id.to_owned();
+        if !known.contains(id.as_str()) {
+            added.push((modified, id.clone(), file.with_extension("star").is_file()));
+        }
         card["note"] = json!(fs::read_to_string(file.with_extension("note")).unwrap_or_default());
         card["used"] = json!(time_ms(modified));
-        cards.push((modified, card));
+        cards.insert(id, card);
     }
-    cards.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
-    Ok(cards.into_iter().map(|(_, card)| card).collect())
+    if !added.is_empty() {
+        added.sort_by_key(|(time, _, _)| std::cmp::Reverse(*time));
+        rows.splice(0..0, added.into_iter().map(|(_, id, star)| (id, star)));
+        rows.sort_by_key(|(_, star)| !star);
+        store_order(home, &rows)?;
+    }
+    Ok(rows.into_iter().filter_map(|(id, star)| {
+        let mut card = cards.remove(&id)?;
+        card["starred"] = json!(star);
+        Some(card)
+    }).collect())
 }
 
 pub fn star(home: &Path, id: &str, on: bool) -> io::Result<()> {
-    let file = path(home, id)?;
-    if !file.is_file() {
+    reposition(home, id, on, None)
+}
+
+// A visible neighbor anchors filtered drops without reordering hidden guides.
+pub fn reposition(home: &Path, id: &str, on: bool, anchor: Option<(&str, bool)>) -> io::Result<()> {
+    if !path(home, id)?.is_file() {
         return Err(io::ErrorKind::NotFound.into());
     }
-    let marker = file.with_extension("star");
-    if on {
-        fs::write(marker, [])
-    } else if marker.exists() {
-        fs::remove_file(marker)
-    } else {
-        Ok(())
+    let mut rows = order(home)?;
+    let from = rows.iter().position(|(key, _)| key == id).ok_or(io::ErrorKind::NotFound)?;
+    if anchor.is_none() && rows[from].1 == on {
+        return Ok(());
     }
+    rows.remove(from);
+    let to = if let Some((neighbor, after)) = anchor {
+        if !path(home, neighbor)?.is_file() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        rows.iter().position(|(key, star)| key == neighbor && *star == on)
+            .ok_or(io::ErrorKind::InvalidInput)? + usize::from(after)
+    } else {
+        rows.partition_point(|(_, star)| *star)
+    };
+    rows.insert(to, (id.to_owned(), on));
+    store_order(home, &rows)
 }
 
 pub fn forget(home: &Path, id: &str) -> io::Result<()> {
@@ -194,6 +252,9 @@ pub fn purge_removed(home: &Path, id: &str) -> io::Result<()> {
     let file = path(home, id)?;
     fs::remove_file(file.with_extension("removed"))?;
     if !file.exists() {
+        let mut rows = order(home)?;
+        rows.retain(|(key, _)| key != id);
+        store_order(home, &rows)?;
         for ext in ["note", "star"] {
             let _ = fs::remove_file(file.with_extension(ext));
         }

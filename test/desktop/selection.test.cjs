@@ -27,6 +27,28 @@ function panel() {
   return {context, elements, messages};
 }
 
+test('guide directory links open externally without submitting the import form', () => {
+  const {elements, messages} = panel();
+  const href = 'https://infinitybuilds.gg/zh/builds';
+  elements.entry.value = '25BM';
+  let prevented = false;
+  elements['guide-sites'].onclick({target:{closest:()=>({href})},preventDefault(){prevented=true;}});
+  assert.ok(prevented);
+  assert.deepEqual(messages,[{guideSite:href}]);
+  assert.equal(elements.entry.value,'25BM');
+});
+
+test('ambiguous charm keeps its own affix but adds no icon or inferred set', () => {
+  const {context:c}=panel();
+  const src={type:'Charm',name:'Shared title',mods:[{name:'speed'}]};
+  const guide={charmCatalog:{affixes:{charm:[{key:'speed'}]}}};
+  const model=c.talismanModel({source:{charms:[null,src]}},guide);
+  assert.equal(model.slots[1].name,src.name);
+  assert.equal(model.slots[1].info,undefined);
+  assert.equal(model.slots[1].affixes[0].key,src.mods[0].name);
+  assert.equal(model.sets.size,0);
+});
+
 test('malformed seal and equipment modifiers do not break the gear page', () => {
   const {context:c} = panel();
   const seal = {key:'seal',icon:1,mods:{}};
@@ -62,6 +84,32 @@ test('item cards match client types and only project verified gem effects', () =
 });
 
 const legacy = {bd:'25BM', class:'Barbarian', variants:[{name:'开荒', nodes:[]}]};
+
+test('unconfigured modules are independent of other variants and unresolved targets', () => {
+  const {context:c,elements:e}=panel();
+  e.slots.parentElement={};
+  const b={...legacy,source:{revision:'s16',issues:['方案 2 · 技能节点未匹配']},variants:[
+    {name:'开荒',nodes:[],paragon:[],source:{gear:{},skill:{},paragon:{}}},
+    {name:'进阶',nodes:[],unmatched:1,source:{skill:{unknown:1},gear:{0:{name:'头盔'}}}}
+  ]};
+  c.show(b,0,9,true,null);
+  for(const page of ['gear','skills','boards','merc','warplan']){
+    c.browse(page);
+    assert.equal(e.empty.hidden,false);
+    assert.match(e.empty.textContent,/未配置/);
+    assert.equal(e.slots.children.length,0);
+  }
+  c.selected(1);
+  c.browse('skills');
+  assert.match(e.empty.textContent,/未读到/);
+  c.browse('gear');
+  assert.equal(e.slots.children.length,1);
+  assert.equal(e.empty.hidden,true);
+  c.selected(0);
+  assert.equal(e.slots.children.length,0);
+  assert.equal(e.empty.hidden,false);
+  assert.equal(b.variants[1].gearAffixes,undefined);
+});
 
 test('world boss settings, preview and schedule stay independent of guide selection', () => {
   const {context, elements:e, messages} = panel();
@@ -389,6 +437,23 @@ if (process.env.D4_IMPORT_EXPORT) test('render all exported sessions offline in 
   }, JSON.parse(fs.readFileSync(path.join(dir,'25BM-5.json'))));
   assert.equal(await page.locator('.slot .equipment-mark').count(),12);
   assert.equal(await page.locator('.piece .core-affix').count(),60);
+  await page.setViewportSize({width:2560,height:1440});
+  await page.locator('.piece .slot').nth(8).hover({position:{x:12,y:17}});
+  await page.evaluate(()=>document.fonts.ready);
+  const geometry=await page.locator('#target-detail').evaluate(card=>{
+    const body=card.querySelector('.card-body');
+    const icon=body.querySelector('.equipment-mark').getBoundingClientRect();
+    const box=card.getBoundingClientRect();
+    return [card.offsetWidth,body.dataset.heading,getComputedStyle(body).fontSize,
+      getComputedStyle(body.querySelector('h3')).fontSize,
+      Math.round(icon.x+icon.width/2-box.x),Math.round(icon.y+icon.height/2-box.y)];
+  });
+  assert.deepEqual(geometry,[536,'HongHUD 攻略目标','26px','35px',444,148]);
+  assert.deepEqual(await page.locator('#target-detail').evaluate(card=>{
+    const skin=getComputedStyle(card,'::before'), frame=getComputedStyle(card,'::after');
+    return [skin.top,skin.borderImageWidth,frame.backgroundSize].map(v=>Math.round(parseFloat(v)));
+  }),[67,107,89]);
+  await page.setViewportSize({width:1240,height:790});
   assert.ok(await page.locator('.gear-grid').evaluate(grid=>grid.scrollHeight<=grid.clientHeight));
   await page.locator('.emblem .class-mark').evaluate(el=>el.decode());
   assert.ok(await page.locator('.piece .inventory').evaluateAll(frames=>frames.every(el=>{
@@ -481,6 +546,23 @@ test('share text extracts only valid planner links and keeps the requested plan'
   assert.equal(c.parseGuideText(link+' '+link+' '+link.replace('25BM','25At')).length,2);
   for(const bad of ['无关内容','https://d2core.com.example.org/d4/planner?bd=25BM',link+'x',link.replace('var=5','var=0')])
     assert.equal(c.parseGuideText(bad).length,0);
+});
+
+test('five sources preserve variant selectors, article origin and reject lookalikes',()=>{
+  const {context:c,elements:e,messages}=panel();
+  const links=['https://www.d2core.com/d4/planner?bd=25BM&var=5','https://maxroll.gg/d4/planner/abc#2',
+    'https://d4builds.gg/builds/build-name/?var=0','https://mobalytics.gg/diablo-4/builds/test?ws-ngf5-1=activeVariantId%2C5',
+    'https://infinitybuilds.gg/en/builds/abc?variant=v-a'];
+  const article='https://maxroll.gg/d4/build-guides/example';
+  assert.deepEqual(Array.from(c.parseGuideText([...links,...links].join(' ')),l=>l.input),links);
+  for(const bad of ['https://maxroll.gg.example.com/d4/planner/profile','https://mobalytics.gg@evil.example/diablo-4/builds/x','http://d4builds.gg/builds/x/'])
+    assert.equal(c.parseGuideText(bad).length,0);
+  e['import-dialog'].open=true;
+  e.offer.hidden=true;
+  c.articleLinks(links,article);
+  assert.equal(e['paste-list'].children.length,5);
+  e['paste-list'].children[2].onclick();
+  assert.deepEqual(messages.at(-1),{import:links[2],online:true,articleUrl:article});
 });
 
 test('bookmark and cancel never request activation',()=>{

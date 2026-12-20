@@ -76,6 +76,15 @@ pub fn clipboard_text() -> Option<String> {
 pub fn match_plan(previous: &Value, index: usize, next: &Value) -> Option<usize> {
     let old = &previous["variants"][index];
     let plans = next["variants"].as_array()?;
+    if matches!(previous["source"]["platform"].as_str(), Some("InfinityBuilds" | "Mobalytics"))
+        && previous["source"]["platform"] == next["source"]["platform"]
+    {
+        if let Some(id) = old["source"]["variantId"].as_str().filter(|id| !id.is_empty()) {
+            let mut matches = plans.iter().enumerate().filter(|(_, v)| v["source"]["variantId"] == id);
+            let (i, _) = matches.next()?;
+            return matches.next().is_none().then_some(i);
+        }
+    }
     let name = old["name"].as_str()?;
     if name.is_empty()
         || previous["variants"]

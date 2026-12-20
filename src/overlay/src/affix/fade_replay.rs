@@ -166,7 +166,7 @@ fn focus_first_and_no_stale_marks_on_replacement() {
     let mut rejected = false;
     loop {
         scanner.update(&next, SIZE, targets, true, 1992, true, Some(start));
-        if let Some(trace) = scanner.take_scan_trace() {
+        while let Some(trace) = scanner.take_scan_trace() {
             if trace["scan"] == 3 {
                 assert_eq!(trace["changed"], false);
                 rejected = true;
@@ -230,7 +230,7 @@ fn replace_a_running_read_with_a_complete_pair() {
             let fresh = now >= next;
             if fresh { next = now + Duration::from_millis(30); }
             scanner.update(image, SIZE, targets, true, x, fresh, Some(start));
-            if let Some(trace) = scanner.take_scan_trace() {
+            while let Some(trace) = scanner.take_scan_trace() {
                 if trace["current_generation"] == false {
                     assert_eq!(trace["changed"], false);
                     assert!(stale.is_none());

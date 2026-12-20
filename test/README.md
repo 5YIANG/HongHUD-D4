@@ -4,6 +4,7 @@
 
 | 范围 | 入口与输入 |
 | --- | --- |
+| 攻略库拖拽 | 本机可用 playwright-core 和 Chromium 时，设置 `$env:D4_SHELF_DRAG='1'` 并执行 `node --test test/desktop/shelf_drag.test.cjs`。桌面端 Rust 单测另用独立进程验证重启后的顺序和收藏状态。 |
 | 自动化 | 下方 Node 和 Rust 命令。贡献 CI 校验资源和桌面端、编译悬浮层测试并执行 matcher，发布流程准备 DLL 后扩大覆盖 |
 | 固定样例 | fixtures/ 保存识别截图与结构化输入。双端 Rust 单元测试也会编译引用这里的文件 |
 | 历史基线 | baselines/ 保存标注、轨迹与指标。08、09、11 等沿用历史任务或采样批次编号，不能作为当前游戏版本使用。用文件名在 docs 和 test 内检索采样条件 |

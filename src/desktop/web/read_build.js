@@ -1,6 +1,6 @@
-(async function readBuild(expected, catalog, progress = false) {
-    if (location.origin !== "https://www.d2core.com" || location.pathname !== "/d4/planner" ||
-        new URL(location.href).searchParams.get("bd") !== expected) return;
+(async function readBuild(expected, catalog, progress = false, external = null) {
+    if (!external && (location.origin !== "https://www.d2core.com" || location.pathname !== "/d4/planner" ||
+        new URL(location.href).searchParams.get("bd") !== expected)) return;
     const encoder = new TextEncoder();
     const post = value => {
         let json = JSON.stringify(value), bytes = encoder.encode(json).length;
@@ -46,6 +46,10 @@
         "bossPower", "construct", "pact", "witch"];
     function variantSource(v, number) {
         const source = {number, name:typeof v.name === "string" ? v.name : null};
+        if (external) {
+            if (v.variantId != null) source.variantId = String(v.variantId);
+            if (v.raw != null) source.raw = v.raw;
+        }
         for (const key of planFields) {
             if (Object.hasOwn(v, key)) source[key] = v[key];
         }
@@ -118,6 +122,19 @@
         return [store.data["zhCN_" + kind], catalogs[kind] && store.data[catalogs[kind]]].find(populated);
     }
     async function waitForPlanner() {
+        if (external) {
+            const {data, build} = external;
+            const rawVariants = build.variants;
+            if (!catalog.icons[build.char] || !Array.isArray(rawVariants) || !rawVariants.length ||
+                rawVariants.length > 256 || !rawVariants.some(v => planFields.some(k=>populated(v[k]))))
+                throw Error("没有可识别的公开构筑，或当前职业尚未支持");
+            for (const issue of build.issues || []) issues.add(String(issue));
+            const has = k => rawVariants.some(v=>populated(v[k]));
+            return {build, rawVariants, catalogs:{},
+                store:{data:Object.fromEntries(Object.entries(data).map(([k,v])=>["zhCN_"+k,v]))},
+                needsExpertise:has("expertise"),needsSkills:has("skill"),needsBoards:has("paragon"),
+                needsAffix:has("gear"),needsWarplan:has("warplan")};
+        }
         // Initialization runs before Vue mounts. Hidden WebViews may throttle
         // timers. Reserve 12 s for parallel downloads within the 50 s desktop timeout.
         const deadline = Date.now() + 30000;
@@ -242,6 +259,25 @@
                 return {...fields(member,["key","name","typeName"]), nodes};
             });
             const opportunities = raw.opportunity.map(o => fields(o,["key","icon","desc"]));
+            if (external) {
+                // A cast of one specific player Power uses the skill's own label and icon.
+                const {data} = external;
+                const tree = data.skilltree?.[build.char]?.nodes || [];
+                const referenced = new Set(rawVariants.map(v=>v.mercenary?.opportunity).filter(validText));
+                for (const key of referenced) {
+                    if (opportunities.some(o=>o.key===key)) continue;
+                    const matches = (data.skills || []).filter(s=>s.char===build.char && s.active &&
+                        data.group?.[s.id]===29 && data.sno?.[s.id]===key);
+                    const s = matches[0];
+                    if (matches.length!==1 || !validText(s.name) || !uint(s.icon) || !s.icon ||
+                        tree.filter(n=>n.reward?.power===key && n.reward.id===s.id && n.reward.mod==null).length!==1 ||
+                        opportunities.length>=64) {
+                        issues.add("援兵触发技能未确认");
+                        continue;
+                    }
+                    opportunities.push({key,icon:s.icon,desc:s.name});
+                }
+            }
             return {members, opportunities};
         }
         async function socketCatalog() {
@@ -307,7 +343,11 @@
             const sets = new Set();
             function slice(kind, type) {
                 const targets = entries.filter(item => item.type === type);
-                const keys = new Set(targets.map(item => item.key));
+                // An ambiguous base can still have independently verified rolls.
+                // Keep those rolls in the catalog without requesting an invented item.
+                const identified=targets.filter(item=>!(external && !item.key &&
+                    (type==="HoradricSeal" || (type==="Charm" && validText(item.name)))));
+                const keys = new Set(identified.map(item => item.key));
                 const source = t?.[kind];
                 const items = projectRows(source, keys, row => {
                     if (row.type !== type || !validText(row.name) || !uint(row.icon) || !row.icon) return;
@@ -323,7 +363,7 @@
                 const affixes = projectRows(t?.affixes?.[kind], names, row =>
                     fields(row,["id","key","itemType","charType","desc","descTpl","effectList","attributes"]));
                 if (items.length !== keys.size || affixes.length !== names.size ||
-                    targets.some(item => !items.some(row => row.key === item.key && row.icon === item.icon)))
+                    identified.some(item => !items.some(row => row.key === item.key && row.icon === item.icon)))
                     issues.add("神符或封印目录缺失或键未解析");
                 return {items, affixes};
             }
@@ -565,7 +605,7 @@
         const paragonCatalogComplete = boards.size > 0 && boards.size === boardEntries.length;
         if (needsBoards && !paragonCatalogComplete) issues.add("巅峰盘目录缺失或布局异常");
         function route(raw, warn) {
-            let complete=true;
+            let complete=true,partial=false;
             const placed=[];
             for (const [id,b] of Object.entries(raw ?? {}).filter(([,b])=>b && !b.deleted && Object.keys(b).length)
                     .sort((a,b)=>(a[1].index ?? 0)-(b[1].index ?? 0))) {
@@ -599,7 +639,7 @@
                     }
                 }
                 const x=b.x ?? 0, y=b.y ?? 0;
-                let connection=null;
+                let connection=null,connections;
                 if(placed.length || b.parent) {
                     const candidates=[];
                     for(const p of placed) {
@@ -611,13 +651,25 @@
                     // Some builds retain a stale parent after replacing a board.
                     // Infer a connection only for one unique pair of selected gates.
                     // The original parent remains available on source.paragon.
-                    connection=candidates.find(c=>c.parent===b.parent) ?? (candidates.length===1 ? candidates[0] : null);
-                    if(!connection) complete=false;
+                    if(external && Array.isArray(b.connections) && candidates.length>1 &&
+                        candidates.length===b.connections.length && candidates.every(({parent,direction})=>
+                            b.connections.some(link=>link?.parent===parent &&
+                                direction.every((v,i)=>link.direction?.[i]===v)))) {
+                        connections=candidates;
+                    } else {
+                        connection=candidates.find(c=>c.parent===b.parent) ?? (candidates.length===1 ? candidates[0] : null);
+                        if(!connection) {
+                            if(external && b.freePlacement===true && !candidates.length) partial=true;
+                            else complete=false;
+                        }
+                    }
                 }
-                placed.push({x,y,gates,board:{id,rotation,selected,glyphs,connection}});
+                placed.push({x,y,gates,board:{id,rotation,selected,glyphs,connection,...(connections?{connections}:{})}});
             }
             if (!complete && paragonCatalogComplete) warn("巅峰盘节点或连接未确认");
-            return {paragon:placed.map(p=>p.board),paragonTopologyComplete:complete && placed.length>0};
+            if(external && placed.length && !definitions[placed[0].board.id].cells.includes(7)) partial=true;
+            return {paragon:placed.map(p=>p.board),paragonTopologyComplete:complete && placed.length>0 && !partial,
+                ...(partial && complete?{paragonPartial:true}:{})};
         }
         const affixes = Array.isArray(affix) ? affix : Array.isArray(affix?.affix) ? affix.affix : [];
         const entries=new Map(affixes.filter(e=>typeof e?.key === "string").map(e=>[e.key,e]));
@@ -633,7 +685,8 @@
         const targets = (gear, warn) => Object.entries(gear || {}).flatMap(([slot,item])=>{
             const weapon=weaponSlots.has(slot) && catalog.types?.[item?.itemType];
             const part=catalog.slots?.[slot] || weapon;
-            if (typeof part !== "string" || typeof item?.name !== "string") {
+            const untypedWeapon=external && weaponSlots.has(slot) && !part;
+            if ((!untypedWeapon && typeof part !== "string") || typeof item?.name !== "string") {
                 warn("未识别装备部位或名称 · " + slot);
                 return [];
             }
@@ -642,7 +695,28 @@
                 return [];
             }
             const labels = new Set();
-            let unresolved = (item.mods || []).filter(m => typeof m?.name !== "string").length;
+            let unresolved = 0;
+            for(const m of item.mods||[]){
+                if(typeof m?.name==="string")continue;
+                if(external && m?.tempered && Array.isArray(m.candidates)){
+                    const effect=external.data.temperEffects?.find(e=>e.candidates.length===m.candidates.length &&
+                        e.candidates.every(k=>m.candidates.includes(k)));
+                    const template=effect && entries.get(effect.template)?.descTpl;
+                    const label=template && affixLabel({descTpl:template.replace(/\[\{VALUE\d*\}\]/gi,"—")});
+                    if(label){
+                        m.label=label;
+                        m.labelKey=effect.template;
+                        continue;
+                    }
+                }
+                const rows=external&&uint(m?.family)&&Array.isArray(m.candidates)
+                    ? [...new Set(m.candidates)].map(k=>entries.get(k)) : [];
+                if(rows.length>1 && affixLabel(rows[0]) && rows.every(r=>r?.family===m.family&&r.descTpl===rows[0].descTpl)){
+                    // A verified family describes the displayed attribute only. Never select an arbitrary SNO.
+                    m.label=affixLabel(rows[0]);
+                    warn("武器词缀仅确认到词缀族 · "+slot);
+                }else unresolved++;
+            }
             for (const key of new Set((item.mods || []).map(m=>m?.name).filter(k=>typeof k==="string"))) {
                 const entry=entries.get(key);
                 const label=affixLabel(entry);
@@ -663,10 +737,35 @@
                 }
             }
             if (unresolved && entries.size) warn("装备词缀键未解析 · " + slot);
+            // Keep the exact modifier descriptions for the desktop, never target an unknown weapon in OCR.
+            if (untypedWeapon) {
+                if(item.itemType!==null) warn("武器子类型待确认 · " + slot);
+                return [];
+            }
             return weapon || labels.size || unresolved || item.name.endsWith("威能") ? [{slot:part,name:item.name,labels:[...labels],unresolved}] : [];
         });
+        // A D2Core bar can have stale rank/mod fields after changing a tree.
+        // Only recover the displayed modifier when both learned nodes and
+        // the skill's unique alternate icon agree within this variant.
+        function resolveBarModifier(slot, skill) {
+            if (!slot?.key || !uint(slot.icon) || !slot.icon || !Array.isArray(slot.mods) || slot.mods.length) return slot;
+            const row = classCatalog?.skills.find(s => s.key === slot.key);
+            if (!row || !uint(row.icon) || row.icon === slot.icon) return slot;
+            const learned = key => {
+                const points = skill[key], node = nodes.get(key);
+                return node && uint(points) && points > 0 && points <= node.maxRanks;
+            };
+            if (!learned(String(row.id))) return slot;
+            const matches = row.mods.filter(m => m.icon === slot.icon);
+            if (matches.length !== 1) return slot;
+            const mod = matches[0];
+            if (!mod.engName || !uint(mod.id) || !learned(row.id + "_" + mod.id)) return slot;
+            return {...slot, mods:[mod.engName]};
+        }
         const variants=rawVariants.map((v,i)=>{
             const source = variantSource(v, i+1);
+            if (!external && source.skill && Array.isArray(source.equipSkills))
+                source.equipSkills = source.equipSkills.map(slot=>resolveBarModifier(slot, source.skill));
             const warn = reason => issues.add("方案 " + source.number + " · " + reason);
             checkWarplan(source.warplan, warn);
             const selected=[];
@@ -690,6 +789,13 @@
             channel:typeof build.d4DataChannel === "string" ? build.d4DataChannel : null,
             catalogs, issues:[...issues]
         };
+        if (external) {
+            source.platform = external.platform;
+            source.url = external.url;
+            source.channel = external.platform;
+            source.clientBuild = external.data.build;
+            if (build.related?.length) source.related = build.related;
+        }
         post({build:{bd:expected,title:String(build.title || expected),class:build.char,source,variants,affixVocabulary,
           classCatalog,gearSockets,charmCatalog,mercenaryCatalog,
           gearMods:Object.keys(gearMods).length ? gearMods : undefined,

@@ -25,6 +25,8 @@ fn status_survives_empty_pages_without_enabling_marks() {
 pub(crate) struct Feedback {
     pub cards: [CardStatus; 2],
     pub bounds: [Option<RectI>; 2],
+    pub hover_x: Option<i32>,
+    pub body_edges: Option<crate::affix_card::BodyEdges>,
     pub issue: Option<AffixIssue>,
     pub temper: Option<crate::temper::View>,
     pub mercenary: Option<crate::mercenary_panel::View>,
@@ -187,7 +189,33 @@ impl Feedback {
             top = top.min(other.y);
             bottom = bottom.max(other.y + other.h);
         }
+        if let Some(edges) = self.body_edges {
+            left = left.min(edges.left);
+            right = right.max(edges.right);
+            top = top.min(edges.left_top.min(edges.right_top) - focus.w / 8);
+        }
         Some((left, right, top, bottom))
+    }
+
+    // The equipped card extends the row away from the source item. This
+    // also works for controller focus, where the mouse may be unrelated.
+    pub(crate) fn expansion_right(self) -> Option<bool> {
+        let focus = self.bounds[0]?;
+        if let Some(other) = self.bounds[1] {
+            return Some(other.x > focus.x);
+        }
+        // The other rail can already be visible before its OCR track opens.
+        if let Some(edges) = self.body_edges {
+            let left = focus.x - edges.left > focus.w / 2;
+            let right = edges.right - (focus.x + focus.w) > focus.w / 2;
+            if left != right {
+                return Some(right);
+            }
+        }
+        let x = self.hover_x?;
+        if x < focus.x { Some(true) }
+        else if x >= focus.x + focus.w { Some(false) }
+        else { None }
     }
 
     // The HUD font is fixed at 13px. Narrow the panel before losing a
@@ -197,7 +225,12 @@ impl Feedback {
         let (left, right, top, bottom) = self.card_edges()?;
         let limit = height * 7 / 8;
         let max_width = (height / 4).clamp(276, 320).min(width - 24);
-        let side = (left.max(width - right) - 24).min(max_width);
+        let available = match (self.hover_x, self.expansion_right()) {
+            (Some(_), Some(true)) => width - right,
+            (Some(_), Some(false)) => left,
+            _ => left.max(width - right),
+        };
+        let side = (available - 24).min(max_width);
         let (w, h) = if side >= 192 {
             (side, limit - 52)
         } else {
@@ -240,15 +273,19 @@ impl Feedback {
             }
         }
         let x = focus.x.clamp(gap, width - w - gap);
-        [
-            (left_x, left_y),
-            (right + gap, y),
-            (x, top - h - gap),
-            (x, bottom + gap),
-        ]
-        .into_iter()
-        .find(|&(x, y)| x >= gap && x + w <= width - gap && y >= 52 && y <= last_y)
-        .map(|(x, y)| RectI { x, y, w, h })
+        let direction = self.expansion_right();
+        let mut sides = [(left_x, left_y), (right + gap, y)];
+        if direction == Some(true) {
+            sides.swap(0, 1);
+        }
+        // Never flip back onto the hovered slot. Let native layout retry
+        // at a smaller width first, keeping the same expansion direction.
+        let strict = self.hover_x.is_some() && direction.is_some();
+        sides.into_iter()
+            .take(if strict { 1 } else { 2 })
+            .chain([(x, top - h - gap), (x, bottom + gap)])
+            .find(|&(x, y)| x >= gap && x + w <= width - gap && y >= 52 && y <= last_y)
+            .map(|(x, y)| RectI { x, y, w, h })
     }
 }
 

@@ -1,6 +1,6 @@
 use crate::affix_card::CardLocator;
 use crate::build_data::{gear_effects::EffectKind, BuildData, GearAffixes};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use crate::matcher::RectI;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod comparison;
+mod repeat;
 pub(crate) mod gems;
 pub(crate) mod sockets;
 mod traits;
@@ -86,7 +87,7 @@ pub struct AffixView {
     pub unresolved: usize,
     pub total: usize,
     pub card: RectI,
-    target_index: usize,
+    pub(crate) target_index: usize,
     pub choices: Vec<usize>,
     kind_rect: RectI,
     title_rect: RectI,
@@ -220,7 +221,7 @@ enum ScanRequest {
 
 // Share the model and cancellation protocol, never the matching rules.
 enum ScanTarget {
-    Equipment,
+    Equipment(Option<Vec<OcrLine>>),
     Rune(Arc<rune_item::Plan>),
     Talisman(Arc<crate::talisman::Plan>),
 }
@@ -245,6 +246,7 @@ struct ScanDispatch {
 }
 
 struct ScanReply {
+    fresh: Option<(RectI, Vec<OcrLine>)>,
     card: usize,
     generation: u64,
     outcome: ScanOutcome,
@@ -272,11 +274,52 @@ struct ScanResult {
 
 type ScanOutcome = Result<Option<ScanResult>, AffixIssue>;
 
+#[derive(Default)]
+struct BagHover {
+    repeats: repeat::History,
+    previewed: bool,
+    cell: Option<(i32, i32)>,
+    resume: Option<Instant>,
+    previous: Option<((i32, i32), CachedCard)>,
+}
+
+impl BagHover {
+    fn moved(&mut self, cell: Option<(i32, i32)>, now: Instant) -> bool {
+        let switched = self.cell.is_some() && self.cell != cell;
+        self.cell = cell;
+        if switched {
+            self.previewed = false;
+            // WGC can still show the previous rail for two 30 ms samples.
+            self.resume = Some(now + Duration::from_millis(70));
+        }
+        switched
+    }
+
+    fn accepts_frame(&mut self, frame: &[u8], size: (usize, usize), now: Instant) -> bool {
+        let Some(resume) = self.resume else { return true };
+        if let Some((origin, card)) = &self.previous {
+            // A stalled capture can repeat fully lit text well past the rail
+            // delay. Watch even the skipped frames for disappearance. Once
+            // the old rim is gone allow identical items at identical positions.
+            if self.cell != Some(*origin)
+                && (now < resume + Duration::from_millis(430)
+                    || rune_item::highlighted(frame, size, *origin))
+                && card.stamp.matches(frame, size, card.offset)
+            {
+                return false;
+            }
+            self.previous = None;
+        }
+        now >= resume
+    }
+}
+
 pub struct AffixScanner {
     core: Vec<String>,
     request: SyncSender<ScanRequest>,
     prepare_sent: bool,
     response: Receiver<ScanReply>,
+    wake: Receiver<()>,
     unavailable: Arc<OnceLock<AffixIssue>>,
     in_flight: Option<(usize, u64)>,
     queued_equipped: Option<u64>,
@@ -284,14 +327,16 @@ pub struct AffixScanner {
     crop_buffer: Vec<u8>,
     vocabulary: Arc<AffixVocabulary>,
     locator: CardLocator,
+    pub(crate) body_edges: Option<crate::affix_card::BodyEdges>,
     runes: Option<Arc<rune_item::Plan>>,
     focus: rune_item::Focus,
     inventory_y: Option<i32>,
+    bag_hover: BagHover,
     next_locate: Instant,
     cards: [CardTrack; 2],
     scans_started: u64,
     trace: bool,
-    scan_trace: Option<serde_json::Value>,
+    scan_traces: VecDeque<serde_json::Value>,
     frame_timing: Option<AffixFrameTiming>,
 }
 
@@ -301,6 +346,7 @@ impl AffixScanner {
         // stable comparison may queue behind it, on a later fresh frame.
         let (request, jobs) = mpsc::sync_channel::<ScanRequest>(2);
         let (results, response) = mpsc::channel();
+        let (signal, wake) = mpsc::sync_channel(1);
         let unavailable = Arc::new(OnceLock::new());
         let worker_unavailable = Arc::clone(&unavailable);
         let generations = Arc::new([AtomicU64::new(0), AtomicU64::new(0)]);
@@ -325,13 +371,19 @@ impl AffixScanner {
                         }
                     },
                 };
-                let ScanRequest::Read(job, target) = request else {
+                let ScanRequest::Read(job, mut target) = request else {
                     prewarm_ms = started.map(|at| at.elapsed().as_secs_f64() * 1000.0);
                     continue;
                 };
                 let opened = started.map(|_| Instant::now());
 
                 let mut worker_timing = None;
+                let mut fresh = None;
+                let reuse = match &mut target {
+                    ScanTarget::Equipment(lines) => lines.take(),
+                    _ => None,
+                };
+                let reused = reuse.is_some();
                 let mut read_complete = None;
                 // Skip either queued card on a page change or a different
                 // item. This is only a work-saving hint: the consumer still
@@ -341,10 +393,15 @@ impl AffixScanner {
                     Ok(Ok(None))
                 } else {
                     let _ocr = crate::telemetry::span("equipment_ocr");
-                    worker.read_cancellable(
-                        job.crop, job.height, &job.pixels, matches!(target, ScanTarget::Equipment),
-                        job.timing.is_some(), &cancelled,
-                    ).map(|mut response| {
+                    let read = if let Some(lines) = reuse {
+                        Ok(Some(OcrResponse { lines, timing: None }))
+                    } else {
+                        worker.read_cancellable(
+                            job.crop, job.height, &job.pixels, matches!(target, ScanTarget::Equipment(_)),
+                            job.timing.is_some(), &cancelled,
+                        )
+                    };
+                    read.map(|mut response| {
                         read_complete = opened.map(|_| Instant::now());
                         if cancelled() { return Ok(None); }
                         let _match = crate::telemetry::span("ocr_affix_match");
@@ -352,7 +409,12 @@ impl AffixScanner {
                             worker_timing = response.timing.take();
                         }
                         match &target {
-                            ScanTarget::Equipment => finish_scan(&job, response),
+                            ScanTarget::Equipment(_) => {
+                                if !reused && job.card == 0 && job.height == 1440 {
+                                    fresh = response.as_ref().map(|r| (job.crop, r.lines.clone()));
+                                }
+                                finish_scan(&job, response)
+                            }
                             ScanTarget::Rune(plan) => scan_lines(&job, response)
                                 .and_then(|lines| rune_item::finish(&job, &lines, plan)),
                             ScanTarget::Talisman(plan) => scan_lines(&job, response)
@@ -385,7 +447,7 @@ impl AffixScanner {
                                 Err(issue) => Some(format!("{issue:?}")),
                                 Ok(None) => None,
                             },
-                            "ocr":worker_timing,
+                            "ocr":worker_timing, "reused":reused,
                             "result":match &outcome {
                                 Ok(Some(result)) if !result.views.is_empty() => "view",
                                 Ok(Some(_)) => "header_only",
@@ -405,6 +467,7 @@ impl AffixScanner {
                     });
                 if results
                     .send(ScanReply {
+                        fresh,
                         card: job.card,
                         generation: job.generation,
                         outcome,
@@ -415,6 +478,7 @@ impl AffixScanner {
                 {
                     break;
                 }
+                let _ = signal.try_send(());
             }
         });
         Self {
@@ -422,6 +486,7 @@ impl AffixScanner {
             prepare_sent: false,
             core: Vec::new(),
             response,
+            wake,
             unavailable,
             in_flight: None,
             queued_equipped: None,
@@ -429,19 +494,22 @@ impl AffixScanner {
             crop_buffer: Vec::new(),
             vocabulary: Arc::default(),
             locator: CardLocator::default(),
+            body_edges: None,
             runes: None,
             focus: rune_item::Focus::Equipment,
             inventory_y: None,
+            bag_hover: BagHover::default(),
             next_locate: Instant::now(),
             cards: Default::default(),
             scans_started: 0,
             trace,
-            scan_trace: None,
+            scan_traces: VecDeque::new(),
             frame_timing: None,
         }
     }
 
     pub fn set_build(&mut self, build: &BuildData, core: Vec<String>) {
+        self.bag_hover.repeats = repeat::History::default();
         self.vocabulary = Arc::new(AffixVocabulary::new(
             build.affix_vocabulary.iter()
                 .chain(build.variants.iter().flat_map(|variant| &variant.gear_affixes).flat_map(|gear| &gear.labels))
@@ -505,12 +573,19 @@ impl AffixScanner {
     }
 
     pub fn clear(&mut self) -> bool {
+        self.bag_hover = BagHover::default();
+        self.clear_cards().0
+    }
+
+    fn clear_cards(&mut self) -> (bool, Option<CachedCard>) {
+        self.body_edges = None;
         let [hovered, equipped] = &mut self.cards;
-        let changed = hovered.clear() | equipped.clear();
+        let (changed, cached) = hovered.clear_with_cache();
+        let changed = changed | equipped.clear();
         if self.in_flight.is_some() {
             self.publish_generations();
         }
-        changed
+        (changed, cached)
     }
 
     fn publish_generations(&self) {
@@ -520,7 +595,7 @@ impl AffixScanner {
     }
 
     pub fn take_scan_trace(&mut self) -> Option<serde_json::Value> {
-        self.scan_trace.take()
+        self.scan_traces.pop_front()
     }
 
     pub(crate) fn take_frame_timing(&mut self) -> Option<AffixFrameTiming> {
@@ -531,12 +606,32 @@ impl AffixScanner {
         self.scans_started
     }
 
+    pub fn comparison_waiting_for_frame(&self) -> bool {
+        self.in_flight == Some((0, self.cards[0].generation))
+            && self.queued_equipped.is_none()
+            && self.cards[1].missed_frames == 0
+            && self.cards[1].opening.as_ref().is_some_and(|card| card.attempts == 0)
+    }
+
+    pub fn wait_for_reply(&self, timeout: Duration) {
+        // Only wake the loop. The next tick still validates the cursor,
+        // scene, generation and frame before consuming either response.
+        if self.in_flight.is_none() {
+            thread::sleep(timeout);
+        } else {
+            let _ = self.wake.recv_timeout(timeout);
+        }
+    }
+
     /// A newly located hovered card and whether it can already be submitted.
     pub fn hovered_card_ocr_ready(&self, hover: Instant) -> Option<bool> {
         let hovered = &self.cards[0];
         hovered.opening.as_ref()
             .filter(|opening| hovered.missed_frames == 0 && opening.first_seen >= hover)
-            .map(|opening| opening.attempts != 0 || opening.can_scan(Instant::now()))
+            // A rejected preview can still occupy the worker. Keep the
+            // bounded confirmation cadence until its replacement can run.
+            .map(|opening| !opening.preview && (opening.attempts != 0
+                || (self.in_flight.is_none() && opening.can_scan(Instant::now()))))
     }
 
     pub fn equipment_hover_empty(&self) -> bool {
@@ -607,6 +702,23 @@ impl AffixScanner {
             }
         }
         let now = Instant::now();
+        let mut changed = false;
+        let mut new_frame = new_frame;
+        if equipment_tab && wheel.is_none() && self.inventory_y.is_some() {
+            let cell = rune_item::bag_cells(size, cursor_x, self.inventory_y).next();
+            let origin = self.bag_hover.cell;
+            if self.bag_hover.moved(cell, now) {
+                let (cleared, cached) = self.clear_cards();
+                changed |= cleared;
+                if self.focus == rune_item::Focus::Equipment {
+                    if let (Some(origin), Some(card)) = (origin, cached) {
+                        self.bag_hover.previous = Some((origin, card));
+                    }
+                }
+            }
+            // Drain cancelled replies normally, even while ignoring the old pixels.
+            new_frame = new_frame && self.bag_hover.accepts_frame(frame, size, now);
+        }
         self.frame_timing = trace_hover.filter(|_| new_frame).map(|hover| AffixFrameTiming {
             started_ms: now.saturating_duration_since(hover).as_secs_f64() * 1000.0,
             scan_work_ms: 0.0,
@@ -617,7 +729,6 @@ impl AffixScanner {
             stable: None,
             ready: None,
         });
-        let mut changed = false;
         if !new_frame && self.focus.left_cell(cursor_x, self.inventory_y, size.1) {
             changed |= self.clear();
             self.focus = rune_item::Focus::Empty;
@@ -650,24 +761,33 @@ impl AffixScanner {
                 timing.stable = Some(opening.stable);
             }
         }
-        if self.in_flight.is_some() {
+        // Both replies can already be waiting after a frame or a cancellation.
+        // Retire them before dispatch so a stale pair cannot cost a fresh frame.
+        while self.in_flight.is_some() {
             match self.response.try_recv() {
-                Ok(ScanReply { card, generation, outcome, pixels, timing }) => {
+                Ok(ScanReply { card, generation, outcome, pixels, timing, fresh }) => {
                     self.in_flight = self.queued_equipped.take().map(|generation| (1, generation));
                     self.crop_buffer = pixels;
                     let track = &mut self.cards[card];
                     let current = generation == track.generation;
                     let applied = current && track.apply_scan(outcome, frame, size, now);
+                    if applied && card == 0 && equipment_tab && wheel.is_none()
+                        && self.focus == rune_item::Focus::Equipment && size == (2560, 1440)
+                    {
+                        if let (Some(cell), Some((crop, lines))) = (self.bag_hover.cell, fresh) {
+                            self.bag_hover.repeats.remember(cell, crop, lines, &self.crop_buffer, track);
+                        }
+                    }
                     changed |= applied;
-                    self.scan_trace = timing.map(|(finished, mut trace)| {
+                    if let Some((finished, mut trace)) = timing {
                         trace["result_delivery_ms"] =
                             serde_json::json!(finished.elapsed().as_secs_f64() * 1000.0);
                         trace["current_generation"] = serde_json::json!(current);
                         trace["changed"] = serde_json::json!(applied);
-                        trace
-                    });
+                        self.scan_traces.push_back(trace);
+                    }
                 }
-                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.in_flight = None;
                     self.queued_equipped = None;
@@ -679,8 +799,15 @@ impl AffixScanner {
         if !new_frame || self.queued_equipped.is_some() {
             return changed;
         }
-        // Never speculate on a cached frame, a retry, or a deadline. When
-        // the focus still owns the worker we may stage exactly one confirmed
+        // Only a fresh, fully lit bag card may overlap the confirmation
+        // interval with OCR. Never extend this to retries or comparisons.
+        let preview = equipment_tab && wheel.is_none() && self.focus == rune_item::Focus::Equipment
+            && self.bag_hover.cell.is_some() && !self.bag_hover.previewed
+            && self.bag_hover.resume.is_some_and(|t| now >= t && now - t < Duration::from_millis(250))
+            && self.cards[0].opening.as_ref().is_some_and(|c| {
+                c.attempts == 0 && c.sample.white == 4 && !c.dispatchable(now, true)
+            });
+        // While the focus owns the worker we may stage exactly one confirmed
         // comparison so OCR can start as soon as the focus finishes.
         let comparison_only = match self.in_flight {
             None => false,
@@ -694,7 +821,8 @@ impl AffixScanner {
             .filter(|(i, track)| track.missed_frames == 0 && (!comparison_only || *i == 1))
             .filter_map(|(index, track)| {
                 let card = track.opening.as_mut().filter(|card| {
-                    card.dispatchable(now, index == 0 && self.focus == rune_item::Focus::Equipment)
+                    (index == 0 && preview)
+                        || card.dispatchable(now, index == 0 && self.focus == rune_item::Focus::Equipment)
                 })?;
                 Some((index, track.generation, card))
             })
@@ -703,13 +831,13 @@ impl AffixScanner {
             return changed;
         };
         let crop = self.focus.crop(card.bounds, size.1);
-        let target = if let Some(plan) = wheel {
+        let mut target = if let Some(plan) = wheel {
             ScanTarget::Talisman(Arc::clone(plan))
         } else if matches!(self.focus, rune_item::Focus::Cell { .. }) {
             let Some(plan) = &self.runes else { return changed };
             ScanTarget::Rune(Arc::clone(plan))
         } else {
-            ScanTarget::Equipment
+            ScanTarget::Equipment(None)
         };
         let copy_started = self.trace.then(Instant::now);
         let (width, height) = size;
@@ -720,14 +848,31 @@ impl AffixScanner {
             let start = (y * width + crop.x as usize) * 4;
             pixels.extend_from_slice(&frame[start..start + crop.w as usize * 4]);
         }
+        if let ScanTarget::Equipment(lines) = &mut target {
+            if equipment_tab && card_index == 0 && size == (2560, 1440)
+                && card.attempts == 0 && card.sample.white == 4
+            {
+                if let Some(cell) = self.bag_hover.cell {
+                    if let Some(previous) = self.bag_hover.repeats.lookup(cell, crop, &pixels) {
+                        // A cache reply would beat preview validation. Recheck the
+                        // entire image on the next confirmed frame before sending.
+                        if preview {
+                            self.crop_buffer = pixels;
+                            return changed;
+                        }
+                        *lines = Some(previous);
+                    }
+                }
+            }
+        }
         match self.request.try_send(ScanRequest::Read(ScanJob {
             card: card_index,
             generation,
             crop,
             height,
             pixels,
-            core: if matches!(target, ScanTarget::Equipment) { self.core.clone() } else { Vec::new() },
-            targets: if matches!(target, ScanTarget::Equipment) { targets.to_vec() } else { Vec::new() },
+            core: if matches!(target, ScanTarget::Equipment(_)) { self.core.clone() } else { Vec::new() },
+            targets: if matches!(target, ScanTarget::Equipment(_)) { targets.to_vec() } else { Vec::new() },
             vocabulary: self.vocabulary.clone(),
             timing: copy_started.map(|started| ScanDispatch {
                 scan: self.scans_started + 1,
@@ -743,10 +888,16 @@ impl AffixScanner {
                     self.in_flight = Some((card_index, generation));
                 }
                 self.scans_started += 1;
+                if preview && card_index == 0 {
+                    self.bag_hover.previewed = true;
+                    card.preview = true;
+                }
                 card.attempts += 1;
                 card.submitted = Some(card.sample.clone());
                 if let Some(timing) = &mut self.frame_timing {
-                    timing.ready = Some(if card.stable {
+                    timing.ready = Some(if card.preview {
+                        "preview"
+                    } else if card.stable {
                         "stable"
                     } else if card.faded {
                         "fade"
@@ -839,22 +990,47 @@ impl AffixScanner {
             let same_worn = verified[1] && self.cards[1].cached.as_ref().is_some_and(|card| {
                 card.stamp.inside(only, card.offset)
             });
+            // During fade-in the comparison can be the only complete rail.
+            // Never start a focus read a whole card away from a bag slot.
+            let remote_comparison = equipment_tab && !wheel && self.focus == rune_item::Focus::Equipment
+                && self.bag_hover.cell.is_some_and(|cell| {
+                    cursor_x - (only.x + only.w) > size.1 as i32 / 4
+                        && (self.locator.lone_equipped_banner() || rune_item::highlighted(frame, size, cell))
+                });
             if same_worn || (equipment_tab && self.focus == rune_item::Focus::Equipment
                 && self.pending_comparison(frame, size, only))
             {
                 // A weak hovered border can leave the equipped card as the
                 // only detection. Keep that card in its existing track.
                 bounds = [None, Some(only)];
+            } else if remote_comparison {
+                bounds = [None, None];
             }
         }
         if let (Some(timing), Some(started)) = (&mut self.frame_timing, locate_start) {
             timing.locate_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
             [timing.located, timing.equipped] = bounds.map(|rect| rect.map(|r| [r.x, r.y, r.w, r.h]));
         }
+        let previous = self.card_bounds();
         let mut changed = false;
         for ((track, bounds), verified) in self.cards.iter_mut().zip(bounds).zip(verified) {
             changed |= track.observe(frame, size, bounds, verified, now);
         }
+        // Use the same tracked rectangles for clearance and rail sampling.
+        // A flickering border must not move a tooltip with stationary text.
+        let tracked = self.card_bounds();
+        let mut edges = crate::affix_card::body_edges(frame, size, tracked);
+        if previous == tracked && verified[0] {
+            if let (Some(old), Some(new)) = (self.body_edges, edges.as_mut()) {
+                if old.left == new.left && old.right == new.right
+                    && (old.left_top - new.left_top).abs() <= 2
+                    && (old.right_top - new.right_top).abs() <= 2
+                {
+                    *new = old;
+                }
+            }
+        }
+        self.body_edges = edges;
         self.next_locate = now + if self.cards.iter().all(|track| {
             track.opening.is_none() && (track.cached.is_none() || track.missed_frames == 0)
         }) && self.cards.iter().any(|track| track.cached.is_some()) {
@@ -877,6 +1053,20 @@ struct CardTrack {
     selected: usize,
 }
 
+// Two edges of a metal rail can alternate as the scene behind it changes.
+// Only suppress horizontal jitter while the same text still occupies the
+// same pixels. Preserve vertical changes for scrolling and partial cards.
+fn steady_rails(old: RectI, mut next: RectI, stationary: bool, height: usize) -> RectI {
+    let tolerance = (height as i32 / 40).max(2);
+    if stationary && (old.x - next.x).abs() <= tolerance
+        && (old.x + old.w - next.x - next.w).abs() <= tolerance
+    {
+        next.x = old.x;
+        next.w = old.w;
+    }
+    next
+}
+
 impl CardTrack {
     fn active(&self) -> Option<&AffixView> { self.views.get(self.selected) }
 
@@ -887,13 +1077,17 @@ impl CardTrack {
         changed
     }
     fn clear(&mut self) -> bool {
-        if self.opening.take().is_some() || self.cached.take().is_some() {
+        self.clear_with_cache().0
+    }
+
+    fn clear_with_cache(&mut self) -> (bool, Option<CachedCard>) {
+        let cached = self.cached.take();
+        if self.opening.take().is_some() || cached.is_some() {
             self.generation = self.generation.wrapping_add(1);
         }
-        self.cached = None;
         self.missed_frames = 0;
         let had_issue = self.issue.take().is_some();
-        self.discard_views() || had_issue
+        (self.discard_views() || had_issue, cached)
     }
 
     fn observe(
@@ -931,7 +1125,8 @@ impl CardTrack {
             if let Some(offset) = offset {
                 self.opening = None;
                 if cached.complete || bounds.y + bounds.h <= cached.bounds.y + cached.bounds.h + 40 {
-                    cached.bounds = bounds;
+                    cached.bounds = steady_rails(cached.bounds, bounds,
+                        offset == cached.offset, size.1);
                 } else {
                     return self.clear();
                 }
@@ -945,8 +1140,21 @@ impl CardTrack {
             }
         }
 
-        if self.opening.as_mut().is_some_and(|opening| opening.observe(frame, size, bounds, now)) {
-            return false;
+        if let Some(opening) = self.opening.as_mut() {
+            let previous = opening.bounds;
+            if opening.observe(frame, size, bounds, now) {
+                if opening.preview {
+                    if previous != bounds || !opening.stable || opening.sample.white < 4
+                        || !opening.submitted.as_ref().is_some_and(|s| opening.sample.similar(s, 3))
+                    {
+                        self.generation = self.generation.wrapping_add(1);
+                        opening.discard_preview();
+                    } else {
+                        opening.preview = false;
+                    }
+                }
+                return false;
+            }
         }
         self.generation = self.generation.wrapping_add(1);
         self.opening = Some(OpeningCard::new(frame, size, bounds, now));
@@ -964,6 +1172,12 @@ impl CardTrack {
         let Some(opening) = &mut self.opening else {
             return false;
         };
+        // A response may beat the next successful capture. Do not publish
+        // unconfirmed pixels or charge the regular retry budget.
+        if opening.preview {
+            opening.discard_preview();
+            return false;
+        }
         opening.retry_at = now + Duration::from_millis(24);
         if self.missed_frames > 0 && (self.missed_frames != 1 || !opening.worn_only_frame
             || !matches!(outcome, Ok(Some(_))))
@@ -1027,6 +1241,7 @@ impl CardTrack {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct CachedCard {
     stamp: TextStamp,
     bounds: RectI,
@@ -1035,6 +1250,7 @@ struct CachedCard {
 }
 
 struct OpeningCard {
+    preview: bool,
     anchor: RectI,
     bounds: RectI,
     first_seen: Instant,
@@ -1048,8 +1264,15 @@ struct OpeningCard {
 }
 
 impl OpeningCard {
+    fn discard_preview(&mut self) {
+        self.preview = false;
+        self.submitted = None;
+        self.attempts = 0;
+    }
+
     fn new(frame: &[u8], size: (usize, usize), bounds: RectI, now: Instant) -> Self {
         Self {
+            preview: false,
             anchor: bounds,
             bounds,
             first_seen: now,
@@ -1247,7 +1470,7 @@ fn translated(rect: RectI, (dx, dy): (i32, i32)) -> RectI {
     RectI { x: rect.x + dx, y: rect.y + dy, ..rect }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct OcrLine {
     pub(crate) text: String,
     pub(crate) x: i32,
@@ -1349,8 +1572,10 @@ pub(crate) fn tooltip_crop(width: usize, height: usize, cursor: (i32, i32)) -> O
     })
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct ContentStamp(Vec<[u8; 16]>, Option<Box<[u8]>>);
 
+#[cfg_attr(test, derive(Clone))]
 struct TextStamp {
     source: RectI,
     regions: Vec<(RectI, ContentStamp)>,
@@ -2212,14 +2437,15 @@ fn match_core_rows(
         view.has_affix_body |= line.number_x.is_some();
         // Ordinary and tempered targets can share a name but occupy separate rows.
         let index = view.traits.pick(job, left, line, name, &target.labels, &target_labels, &found);
-        let is_core = core_labels.iter().any(|core| core == name);
         if let Some(index) = index {
             found[index] = true;
         }
-        let marked = (index.is_some() || is_core) && line.number_x.is_some();
+        let marked = index.is_some() && line.number_x.is_some();
         let next = lines.get(i + 1).filter(|l| l.rect.y + l.rect.h <= stop);
         view.observe_roll(raw, name, marked, job, line, next);
-        if index.is_some() || is_core {
+        // Core is a style on a matched slot target, never an independent match.
+        if index.is_some() {
+            let is_core = core_labels.iter().any(|core| core == name);
             view.stats.push((view.rows.len(), name.to_owned(), is_core));
             view.rows.push(mark_row(left, line.rect, height));
         }
@@ -2328,20 +2554,18 @@ mod tests {
         assert!(!tick(&mut scanner, true));
         for job in [first, second] {
             reply.send(ScanReply {
+                fresh: None,
                 card: job.card, generation: job.generation, outcome: Err(AffixIssue::NoTarget),
                 pixels: job.pixels, timing: None,
             }).unwrap();
-            assert!(!tick(&mut scanner, false));
-            assert_eq!(scanner.card_status(), [CardStatus::Reading; 2]);
-            assert!(scanner.cards.iter().all(|track| track.issue.is_none()));
         }
-        assert!(scanner.queued_equipped.is_none());
-        assert!(scanner.in_flight.is_none());
         for track in &mut scanner.cards {
             track.opening.as_mut().unwrap().first_seen -= Duration::from_millis(30);
         }
         for i in 0..2 {
             assert!(!tick(&mut scanner, true));
+            assert_eq!(scanner.card_status(), [CardStatus::Reading; 2]);
+            assert!(scanner.cards.iter().all(|track| track.issue.is_none()));
             let ScanRequest::Read(job, _) = rx.try_recv().unwrap() else { panic!() };
             assert_eq!(job.card, i);
             assert_eq!(job.generation, scanner.cards[i].generation);
@@ -2843,6 +3067,106 @@ mod tests {
         finish_scan(&job, Some(OcrResponse { lines, timing: None })).unwrap().unwrap()
     }
 
+    fn fury_scan(targets: Vec<GearAffixes>, slot: &str, card: usize) -> Vec<AffixView> {
+        let crop = RectI { x: 0, y: 0, w: 470, h: 320 };
+        let job = ScanJob {
+            card, crop, pixels: vec![32; (crop.w * crop.h * 4) as usize],
+            core: vec!["怒气回复".into()], targets,
+            ..empty_job(1440)
+        };
+        let lines = [format!("测试{slot}"), format!("先祖传奇{slot}"), "900 物品强度".into(),
+            "+3 怒气回复".into(), "+123 生命上限".into(), "需要等级 60".into()]
+            .into_iter().enumerate().map(|(i, text)| OcrLine {
+                text, x: 32, y: 20 + i as i32 * 32, w: 180, h: 24,
+            }).collect();
+        finish_scan(&job, Some(OcrResponse { lines, timing: None })).unwrap().unwrap().views
+    }
+
+    #[test]
+    fn core_requires_current_slot_target_on_both_cards() {
+        let gear = vec![
+            target("裤子", "任意", &["怒气回复"]),
+            target("靴子", "任意", &["怒气回复"]),
+            target("胸甲", "任意", &["生命上限"]),
+            target("头盔", "任意", &[]),
+            target("戒指一", "任意", &["生命上限"]),
+            target("戒指二", "任意", &["怒气回复"]),
+        ];
+        for card in 0..=1 {
+            for slot in ["裤子", "靴子", "胸甲", "头盔", "戒指"] {
+                let views = fury_scan(gear.clone(), slot, card);
+                assert_eq!(views.len(), if slot == "戒指" { 2 } else { 1 });
+                for view in views {
+                    let expected = match gear[view.target_index].slot.as_str() {
+                        "裤子" | "靴子" | "戒指二" => vec![(0, "怒气回复".into(), true)],
+                        "胸甲" | "戒指一" => vec![(0, "生命上限".into(), false)],
+                        "头盔" => vec![],
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(view.stats, expected, "{slot} card {card}");
+                    assert_eq!(view.rows.len(), expected.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the six variants in D4_IMPORT_EXPORT/25BM-5.json"]
+    fn fury_core_follows_exported_variant() {
+        let root = std::path::PathBuf::from(std::env::var_os("D4_IMPORT_EXPORT").unwrap());
+        let selection: crate::desktop_session::Selection =
+            serde_json::from_slice(&std::fs::read(root.join("25BM-5.json")).unwrap()).unwrap();
+        assert_eq!(selection.build.variants.len(), 6);
+        for (i, variant) in selection.build.variants.iter().enumerate() {
+            for slot in ["头盔", "胸甲", "手套", "裤子", "靴子", "护符"] {
+                let expected = match slot {
+                    "裤子" => true,
+                    "靴子" => i != 3,
+                    "胸甲" => matches!(i, 1 | 2 | 4),
+                    _ => false,
+                };
+                for card in 0..=1 {
+                    let views = fury_scan(variant.gear_affixes.clone(), slot, card);
+                    assert_eq!(views.len(), 1, "{i} {slot}");
+                    let stats = &views[0].stats;
+                    assert_eq!(stats.iter().any(|(_, n, _)| n == "怒气回复"), expected, "{i} {slot}");
+                    assert_eq!(stats.iter().filter(|(_, _, c)| *c).count(), usize::from(expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires packaged ORT and D4_IMPORT_EXPORT/25BM-5.json"]
+    fn fury_core_on_real_chest_pair_changes_with_variant() {
+        let root = std::path::PathBuf::from(std::env::var_os("D4_IMPORT_EXPORT").unwrap());
+        let selection: crate::desktop_session::Selection =
+            serde_json::from_slice(&std::fs::read(root.join("25BM-5.json")).unwrap()).unwrap();
+        let mut image = image::open("../../test/fixtures/equipment/chest-leg.png").unwrap().into_rgba8();
+        for pixel in image.pixels_mut() { pixel.0.swap(0, 2); }
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let cards = CardLocator::default().find::<false>(&image, (w, h), 1945).unwrap();
+        let mut ocr = OcrWorker::start(Path::new("../../data/assets/ocr")).unwrap();
+        for (card, crop) in [cards.hovered, cards.equipped.unwrap()].into_iter().enumerate() {
+            let mut job = ScanJob { card, crop, core: vec!["怒气回复".into()], ..empty_job(h) };
+            for y in crop.y..crop.y + crop.h {
+                let start = (y as usize * w + crop.x as usize) * 4;
+                job.pixels.extend_from_slice(&image.as_raw()[start..start + crop.w as usize * 4]);
+            }
+            let raw = ocr.read_crop(crop, h, &job.pixels, true).unwrap().unwrap();
+            for (i, variant) in selection.build.variants.iter().enumerate() {
+                job.targets = variant.gear_affixes.clone();
+                let response = OcrResponse { lines: raw.lines.clone(), timing: None };
+                let result = finish_scan(&job, Some(response)).unwrap().unwrap();
+                let view = &result.views[0];
+                assert_eq!(job.targets[view.target_index].slot, "胸甲");
+                let fury = view.stats.iter().find(|(_, name, _)| name == "怒气回复");
+                assert_eq!(fury.map(|(_, _, core)| *core), matches!(i, 1 | 2 | 4).then_some(true),
+                    "card={card} variant={i} stats={:?}", view.stats);
+            }
+        }
+    }
+
     #[test]
     fn item_power_needs_its_own_label_and_is_never_an_affix_or_threshold() {
         assert_eq!(read_item_power(" 850 物品强度 "), Some(850));
@@ -2924,7 +3248,8 @@ mod tests {
         assert!(no_match.missing_is_known());
         assert_eq!(no_match.status(), CardStatus::NoMatch);
         let core = scan(gear.clone(), &["力量"], &body);
-        assert_eq!(core.status(), CardStatus::MarkedOnly);
+        assert_eq!(core.status(), CardStatus::NoMatch);
+        assert!(core.rows.is_empty() && core.stats.is_empty());
         assert_eq!(core.missing, ["生命上限"]);
         let empty = scan(target("胸甲", "任意", &[]), &[], &body);
         assert_eq!(empty.status(), CardStatus::NoTarget);
@@ -2976,6 +3301,39 @@ mod tests {
         scanner.clear();
         assert_eq!(scanner.card_status(), [CardStatus::Absent; 2]);
         assert_eq!(scanner.card_bounds(), [None; 2]);
+    }
+
+    #[test]
+    fn one_tick_applies_both_ready_cards_and_preserves_trace_order() {
+        let size = (2048, 1440);
+        let frame = vec![32; size.0 * size.1 * 4];
+        let gear = target("胸甲", "任意", &["生命上限"]);
+        let mut scanner = AffixScanner::new(Path::new("."), true);
+        let (reply, response) = mpsc::channel();
+        scanner.response = response;
+        let now = Instant::now();
+        for (card, x) in [1425, 877].into_iter().enumerate() {
+            let bounds = RectI { x, y: 300, w: 543, h: 1117 };
+            let track = &mut scanner.cards[card];
+            track.observe(&frame, size, Some(bounds), false, now);
+            let scan = chest_scan(bounds, gear.clone(), &[], &["+100 生命上限", "耐久度"]);
+            reply.send(ScanReply {
+                fresh: None,
+                card, generation: track.generation, pixels: Vec::new(), outcome: Ok(Some(scan)),
+                timing: Some((now, serde_json::json!({"card":card}))),
+            }).unwrap();
+        }
+        scanner.in_flight = Some((0, scanner.cards[0].generation));
+        scanner.queued_equipped = Some(scanner.cards[1].generation);
+        assert!(scanner.update(&frame, size, &[gear], true, 1990, false, None));
+        assert!(scanner.in_flight.is_none() && scanner.queued_equipped.is_none());
+        assert!(scanner.views().iter().all(Option::is_some));
+        for card in 0..2 {
+            let trace = scanner.take_scan_trace().unwrap();
+            assert_eq!(trace["card"], card);
+            assert_eq!(trace["changed"], true);
+        }
+        assert!(scanner.take_scan_trace().is_none());
     }
 
     #[test]
@@ -3099,6 +3457,73 @@ mod tests {
     }
 
     #[test]
+    fn inventory_jump_cancels_old_card_without_delaying_small_moves() {
+        let start = Instant::now();
+        let mut hover = BagHover::default();
+        let cell = |x, y| rune_item::bag_cells((2560, 1440), x, Some(y)).next();
+        assert!(!hover.moved(cell(2387, 1230), start));
+        assert!(!hover.moved(cell(2391, 1235), start));
+        assert!(hover.resume.is_none());
+        assert!(hover.moved(cell(2462, 1016), start));
+        assert!(!hover.moved(cell(2461, 1018), start + Duration::from_millis(35)));
+        assert_eq!(hover.resume, Some(start + Duration::from_millis(70)));
+        assert!(hover.moved(cell(2387, 1016), start + Duration::from_millis(80)));
+    }
+
+    #[test]
+    fn frozen_bag_tooltip_cannot_reopen_on_the_next_cell_after_the_rail_delay() {
+        let size = (2560, 1440);
+        let mut frame = vec![32; size.0 * size.1 * 4];
+        paint_rail_replay_text(&mut frame, size.0, 1700);
+        let bounds = RectI { x: 1650, y: 191, w: 532, h: 1181 };
+        let row = RectI { x: 1695, y: 296, w: 140, h: 24 };
+        let mut scanner = AffixScanner::new(Path::new("."), false);
+        scanner.set_inventory_y(1013);
+        let start = Instant::now();
+        let origin = rune_item::bag_cells(size, 2243, Some(1013)).next();
+        let next = rune_item::bag_cells(size, 2462, Some(1013)).next();
+        assert!(!scanner.bag_hover.moved(origin, start));
+        assert!(scanner.bag_hover.accepts_frame(&frame, size, start));
+        let track = &mut scanner.cards[0];
+        track.observe(&frame, size, Some(bounds), false, start);
+        let reply = rail_replay_result(&frame, size, bounds, row, "胸甲");
+        assert!(track.apply_scan(reply, &frame, size, start));
+        let targets = [target("胸甲", "测试", &["生命上限"])];
+        assert!(!scanner.update(&frame, size, &targets, true, 2243, false, None));
+        assert!(scanner.update(&frame, size, &targets, true, 2462, false, None));
+        assert!(scanner.views()[0].is_none());
+        let hover = &mut scanner.bag_hover;
+        let resume = hover.resume.unwrap();
+        let previous = hover.previous.clone();
+        for ms in [30, 55, 82, 155] {
+            assert!(!hover.accepts_frame(&frame, size, resume + Duration::from_millis(ms)));
+        }
+        let (x, y) = origin.unwrap();
+        let paint_rim = |frame: &mut [u8], value| {
+            for dx in -36_i32..=36 {
+                for dy in -53_i32..=53 {
+                    if dx.abs() == 36 || dy.abs() == 53 {
+                        let i = ((y + dy) as usize * size.0 + (x + dx) as usize) * 4;
+                        frame[i..i + 4].fill(value);
+                    }
+                }
+            }
+        };
+        paint_rim(&mut frame, 235);
+        assert!(!hover.accepts_frame(&frame, size, resume + Duration::from_secs(3)));
+        paint_rim(&mut frame, 32);
+        assert!(hover.accepts_frame(&frame, size, resume + Duration::from_secs(4)));
+        hover.previous = previous.clone();
+        // Even a brief disappearance inside the rail delay releases a duplicate.
+        assert!(!hover.accepts_frame(&vec![32; frame.len()], size, resume - Duration::from_millis(10)));
+        assert!(hover.accepts_frame(&frame, size, resume));
+        hover.previous = previous;
+        assert!(hover.moved(origin, resume));
+        assert!(hover.accepts_frame(&frame, size, hover.resume.unwrap()));
+        assert_ne!(origin, next);
+    }
+
+    #[test]
     fn opening_uses_fresh_stable_text_and_caps_attempts() {
         let bounds = RectI { x: 0, y: 0, w: 80, h: 100 };
         let size = (80, 100);
@@ -3119,6 +3544,16 @@ mod tests {
         assert!(card.can_scan(stable));
         card.attempts = 2;
         assert!(!card.can_scan(stable + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn stationary_rails_ignore_stash_jitter_but_follow_a_new_slot() {
+        let old = RectI { x: 735, y: 91, w: 536, h: 900 };
+        let jitter = RectI { x: 720, w: 579, h: 920, ..old };
+        assert_eq!(steady_rails(old, jitter, true, 1440), RectI { h: 920, ..old });
+        assert_eq!(steady_rails(old, jitter, false, 1440), jitter);
+        let other = RectI { x: 809, ..old };
+        assert_eq!(steady_rails(old, other, true, 1440), other);
     }
 
     #[test]
@@ -3164,6 +3599,58 @@ mod tests {
             stamp: TextStamp { source: bounds, regions: vec![(row, stamp)] },
             views: vec![view], issue: None,
         }))
+    }
+
+    #[test]
+    fn bag_preview_needs_a_fresh_matching_frame_before_delivery() {
+        let size = (2560, 1440);
+        let mut frame = vec![32; size.0 * size.1 * 4];
+        paint_rail_replay_text(&mut frame, size.0, 1450);
+        let bounds = RectI { x: 1402, y: 78, w: 533, h: 1065 };
+        let row = RectI { x: 1444, y: 296, w: 140, h: 24 };
+        let now = Instant::now();
+        let later = now + Duration::from_millis(20);
+        let start = || {
+            let mut track = CardTrack::default();
+            track.observe(&frame, size, Some(bounds), false, now);
+            let card = track.opening.as_mut().unwrap();
+            assert_eq!(card.sample.white, 4);
+            card.preview = true;
+            card.submitted = Some(card.sample.clone());
+            card.attempts = 1;
+            track
+        };
+        let reply = || rail_replay_result(&frame, size, bounds, row, "手套");
+        let mut early = start();
+        assert!(!early.apply_scan(reply(), &frame, size, later));
+        assert!(early.views.is_empty());
+        assert_eq!(early.opening.unwrap().attempts, 0);
+
+        let mut resized = start();
+        let generation = resized.generation;
+        resized.observe(&frame, size, Some(RectI { h: bounds.h + 4, ..bounds }), false, later);
+        assert_ne!(generation, resized.generation);
+        assert_eq!(resized.opening.as_ref().unwrap().attempts, 0);
+        let mut scanner = AffixScanner::new(Path::new("."), false);
+        scanner.cards[0] = resized;
+        let opening = scanner.cards[0].opening.as_mut().unwrap();
+        opening.stable = true;
+        opening.retry_at = now;
+        scanner.in_flight = Some((0, generation));
+        assert_eq!(scanner.hovered_card_ocr_ready(now), Some(false));
+        scanner.in_flight = None;
+        assert_eq!(scanner.hovered_card_ocr_ready(now), Some(true));
+
+        let mut changed = start();
+        let blank = vec![32; frame.len()];
+        changed.observe(&blank, size, Some(bounds), false, later);
+        assert_ne!(generation, changed.generation);
+
+        let mut matched = start();
+        matched.observe(&frame, size, Some(bounds), false, later);
+        assert_eq!(generation, matched.generation);
+        assert!(matched.apply_scan(reply(), &frame, size, later));
+        assert_eq!(matched.views.len(), 1);
     }
 
     #[test]
@@ -3324,6 +3811,7 @@ mod tests {
             let bounds = translated(long, offset);
             let row = translated(RectI { x: 1444, y: 296, w: 140, h: 24 }, offset);
             reply.send(ScanReply {
+                fresh: None,
                 card: index, generation: generations[index], pixels: Vec::new(), timing: None,
                 outcome: rail_replay_result(&frame, size, bounds, row, &format!("卡片 {index}")),
             }).unwrap();
@@ -3365,7 +3853,7 @@ mod tests {
             assert_ne!(track.generation, generation);
             assert_eq!(track.opening.as_ref().unwrap().attempts, 0);
             for outcome in [Err(AffixIssue::ReadFailed), rail_replay_result(&old, size, bounds, row, "旧物品")] {
-                tx.send(ScanReply { card: side, generation, outcome, pixels: vec![], timing: None }).unwrap();
+                tx.send(ScanReply { fresh: None, card: side, generation, outcome, pixels: vec![], timing: None }).unwrap();
                 scanner.in_flight = Some((side, generation));
                 assert!(!scanner.update(&new, size, &targets, true, 500, false, None));
                 assert!(scanner.cards[side].issue.is_none());
@@ -3732,7 +4220,10 @@ mod tests {
         let vocabulary = AffixVocabulary::new(other_slot.labels.iter().chain(&core_names).map(String::as_str));
         let job = ScanJob { core: core_names.into(), ..empty_job(1152) };
         let core = match_core_rows(view.clone(), &other_slot, &vocabulary, &lines, &job);
-        assert_eq!(core.stats, vec![(0,"点意力".into(),false),(1,"愤怒回复".into(),true)]);
+        assert_eq!(core.stats, [(0, "点意力".into(), false)]);
+        assert_eq!(core.rows.len(), 1);
+        let same_slot = match_core_rows(view.clone(), &targets[0], &vocabulary, &lines, &job);
+        assert_eq!(same_slot.stats, [(0, "点意力".into(), false), (1, "愤怒回复".into(), true)]);
         assert_eq!(core.missing, ["生命上限", "护甲值"]);
         let result = match_rows(view, &targets[0], &lines, 1152);
         assert_eq!(result.rows.len(), 2);

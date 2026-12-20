@@ -98,7 +98,7 @@ fn quick_browse_revisit_reorder_and_clear() {
                 next = now + STEP;
             }
             scanner.update(item.frame.as_raw(), SIZE, &targets, true, 1930 + item.dx, fresh, Some(start));
-            if let Some(trace) = scanner.take_scan_trace() {
+            while let Some(trace) = scanner.take_scan_trace() {
                 if trace["current_generation"] == false {
                     assert_eq!(trace["changed"], false);
                     cancelled += 1;

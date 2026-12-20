@@ -1,7 +1,7 @@
 // Canonicalize the embedded pack without decoding or re-encoding any asset.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -27,8 +27,12 @@ if (values.from) {
       "Changed portrait bytes: " + key);
   }
 }
-const meta = readFileSync(file("panel-meta.json"));
-JSON.parse(meta);
+let meta = readFileSync(file("panel-meta.json"));
+const metadata = JSON.parse(meta);
+if (values.from && existsSync(input("temper-groups.json"))) {
+  metadata.temperGroups = JSON.parse(readFileSync(input("temper-groups.json")));
+  meta = Buffer.from(JSON.stringify(metadata, null, 1) + "\n");
+}
 const sha = data => createHash("sha256").update(data).digest("hex");
 const versions = new Set();
 const ranges = new Map();
@@ -78,7 +82,7 @@ const summary = {
 };
 const manifest = Buffer.from(JSON.stringify(summary, null, 2) + "\n");
 for (const [name, bytes] of [["panel.pack", output], ["panel-index.json", catalog],
-                            ["panel-assets.json", manifest]]) {
+                            ["panel-meta.json", meta], ["panel-assets.json", manifest]]) {
   if (values.write) writeFileSync(file(name), bytes);
   else assert(readFileSync(file(name)).equals(bytes), name + " is out of sync");
 }

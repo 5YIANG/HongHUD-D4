@@ -43,7 +43,7 @@ impl NameReader {
             let mut worker = None;
             while let Ok(job) = jobs.recv() {
                 if worker.is_none() {
-                    worker = OcrWorker::start(&assets).ok();
+                    worker = OcrWorker::start_paragon(&assets).ok();
                 }
                 let result = worker.as_mut().and_then(|ocr| {
                     ocr.read_crop(job.crop, job.height as usize, &job.pixels, false)
@@ -344,11 +344,11 @@ impl ParagonSearch {
         });
     }
 
-    pub(super) fn submit_grid(&mut self, frame: &Frame<'_>, field: Field, atlas: Arc<Atlas>) {
+    pub(super) fn submit_grid(&mut self, frame: &Frame<'_>, field: Field, atlas: Option<Arc<Atlas>>) {
         self.submit(frame, field, "paragon_grid_solve", move |frame, build, _| {
             let solution = frame.grid(field).and_then(|grid| {
                 let models = models_for(build);
-                let (alignment, matches, origin) = locate_grid(frame, field, &models, &grid, Some(&atlas))?;
+                let (alignment, matches, origin) = locate_grid(frame, field, &models, &grid, atlas.as_deref())?;
                 let matches = matches.into_iter().map(|m| {
                     (m.x, m.y, m.board.id.to_owned(), m.board.rotation, m.score)
                 }).collect();
@@ -520,8 +520,9 @@ fn controller_portal(frame: &Frame<'_>, mut field: Field, build: &BuildData, var
         }
     }
     let models = models_for(build);
-    let mut candidates = variant.paragon.iter().filter_map(|child| {
-        let link = child.connection.as_ref()?;
+    let mut candidates = variant.paragon.iter()
+        .flat_map(|child| child.incoming().map(move |link| (child, link)))
+        .filter_map(|(child, link)| {
         let side = SIDES.iter().position(|direction| *direction == link.direction)?;
         let (gx, gy) = gate_cell(side);
         let parent = variant.paragon.iter().find(|b| b.id == link.parent)?;
@@ -929,7 +930,7 @@ impl ParagonGuide {
         cursor: (f32, f32),
         left_pressed: bool,
     ) -> ParagonView {
-        if !confirmed || !build.paragon_catalog_complete || !variant.paragon_topology_complete {
+        if !confirmed || !build.paragon_catalog_complete || !(variant.paragon_topology_complete || variant.paragon_partial) {
             self.clear();
             return ParagonView {
                 clip: field.clip,
@@ -950,6 +951,37 @@ impl ParagonGuide {
         }
         if let Some(search) = &mut self.search {
             search.observe(frame, field, mode);
+        }
+        // A disconnected layout cannot anchor an atlas or suggest the next gate.
+        // Use only directly recognized boards, with a live rim check on each node.
+        if variant.paragon_partial {
+            let mut result = ParagonView { clip: field.clip, full_board: field.full, ..Default::default() };
+            if mode.is_some() || left_pressed || self.refund_pressed {
+                self.refund_pressed = false;
+                self.invalidate_background();
+                return result;
+            }
+            let Some(search) = &mut self.search else { return result };
+            let Some(Solution::Grid(Some(grid))) = &search.result else {
+                search.submit_grid(frame, field, None);
+                return result;
+            };
+            let models = models_for(build);
+            let pitch = grid.alignment.pitch();
+            for &(x, y, ref id, rotation, score) in &grid.matches {
+                if grid.matches.iter().filter(|m| m.2 == *id).count() != 1 { continue; }
+                let Some(board) = variant.paragon.iter().find(|b| b.id == *id && b.rotation == rotation) else { continue };
+                let Some(model) = models.iter().find(|m| m.id == id && m.rotation == rotation) else { continue };
+                let matched = Match { x, y, board: model, score };
+                let before = result.marks.len();
+                draw_selected(frame, field, board, &matched, &grid.alignment, &mut result.marks,
+                    |x, y, kind| kind != super::MarkKind::Gate && frame.shows_rim(x, y, pitch, false, field),
+                    |_, _, _, _| None);
+                if result.marks.len() > before {
+                    result.boards.push(build.paragon_boards[id].name.clone());
+                }
+            }
+            return result;
         }
         let Some(mode) = mode else {
             if self.fading(cursor) {
@@ -1113,7 +1145,14 @@ impl ParagonGuide {
                 if turns == 0 {
                     highlight(target, &Match { x: 0, y: 0, board: model, score: 0.0 });
                 }
-                let Some(link) = &target.connection else {
+                // For a board with multiple entrances use only the observed
+                // source portal. Selecting the first link can suggest a wrong gate.
+                let link = target.connection.as_ref().or_else(|| {
+                    let source = self.source.as_ref()?;
+                    target.connections.iter().find(|link| source.target == target.id &&
+                        SIDES.get(source.side) == Some(&link.direction))
+                });
+                let Some(link) = link else {
                     return result;
                 };
                 let Some(side) = SIDES.iter().position(|&side| side == link.direction) else {
@@ -1296,6 +1335,21 @@ mod tests {
             let cursor = (center as f32, size as f32 * 0.972);
             guide.update(&frame, field, &build, &build.variants[0], true, cursor, pressed)
         };
+        // A partial build may mark its own visible nodes, never a guessed
+        // attachment. Changing the requested rotation invalidates the match.
+        let mut partial = build.variants[0].clone();
+        partial.paragon_topology_complete = false;
+        partial.paragon_partial = true;
+        let (mut single, _, _) = delayed_picker();
+        single.enable_background(build.clone(), 0).unwrap();
+        let search = single.search.as_mut().unwrap();
+        search.observe(&frame, field, None);
+        search.result = Some(solved());
+        let view = single.update(&frame, field, &build, &partial, true, (0., 0.), false);
+        assert_eq!(view.marks.len(), 1);
+        assert!(view.portals.is_empty());
+        partial.paragon[0].rotation = 1;
+        assert!(single.update(&frame, field, &build, &partial, true, (0., 0.), false).marks.is_empty());
         let (mut guide, _, _) = delayed_picker();
         guide.enable_background(build.clone(), 0).unwrap();
         let search = guide.search.as_mut().unwrap();

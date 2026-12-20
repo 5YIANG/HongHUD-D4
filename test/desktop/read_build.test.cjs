@@ -2,6 +2,29 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { importBuild, replay } = require("./import_fixture.cjs");
 
+test("25At variant 4 binds Sky and Soil only with both spent rewards and a unique matching bar icon", async () => {
+    const {gunzipSync} = require("node:zlib");
+    const {readFileSync} = require("node:fs");
+    const data = JSON.parse(gunzipSync(readFileSync(require.resolve("../../data/import-catalog.json.gz"))));
+    const slot = {key:"spiritborn_the_devourer", icon:2647914824, mods:[], rank:0};
+    const skill = {1663210:1, "1663210_140266582":1, "1663210_140266584":1, "1663210_2686060811":1};
+    const variants = [
+        {skill, equipSkills:[slot]},
+        {skill:{...skill, "1663210_2686060811":0}, equipSkills:[slot]},
+        {skill:{...skill, 1663210:0}, equipSkills:[slot]},
+        {skill, equipSkills:[{...slot,icon:123}]},
+        {skill, equipSkills:[{...slot,mods:["Instant Kill"]}]}
+    ];
+    const store = {data:{d4_build_25At:{data:{is_public:true,char:"Spiritborn",variants}},
+        zhCN_skilltree:data.skilltree, zhCN_skills:data.skills}};
+    const project = async () => (await importBuild(store,"25At")).build.variants.map(v=>v.source.equipSkills[0].mods);
+    assert.deepEqual(await project(),[["Sky and Soil"],[],[],[],["Instant Kill"]]);
+    assert.deepEqual(slot.mods,[]);
+    const row = data.skills.find(s=>s.key===slot.key);
+    row.mods.find(m=>m.engName==="Instant Kill").icon=slot.icon;
+    assert.deepEqual((await project())[0],[]);
+});
+
 test("25BM variant 5 imports the leveling helm with both armor targets", async () => {
     const keys = ["S04_CoreStat_Strength", "S04_Armor", "S04_Life",
         "S04_Resistance_All", "Tempered_Generic_Armor_Tier3"];
