@@ -289,6 +289,7 @@ mod tests {
         let class = ClassFrame::new(frame.pixels, w, h).unwrap();
         assert!(class.activity_panel_visible());
         assert!(class.gear_column_visible());
+        assert_eq!(class.equipment_pointer((120, 300)), (120, 300));
         assert_eq!(scene::classify(&frame, class), Scene::Equipment);
         let mut locator = affix_card::CardLocator::default();
         let cards = locator
@@ -339,6 +340,7 @@ mod tests {
         let (w, h) = (image.width() as usize, image.height() as usize);
         let frame = paragon::Frame { pixels: image.as_raw(), width: w, height: h };
         let class = ClassFrame::new(frame.pixels, w, h).unwrap();
+        assert_eq!(class.equipment_pointer((120, 300)), (120, 300));
         assert_eq!(scene::classify(&frame, class), Scene::Equipment);
     }
 
@@ -354,6 +356,13 @@ mod tests {
             let frame = paragon::Frame { pixels: image.as_raw(), width: w, height: h };
             let class = ClassFrame::new(frame.pixels, w, h).unwrap();
             assert_eq!(class.equipment_visible(), expect_equipment);
+            let pointer = class.equipment_pointer((0, 0));
+            if expect_equipment {
+                assert_eq!(pointer, class.equipment_pointer((w as i32 - 1, h as i32 - 1)));
+                assert_eq!(pointer.1, -1);
+            } else {
+                assert_eq!(pointer, (0, 0));
+            }
             assert_eq!(class.stash_visible(), expect_stash);
             assert_eq!(scene::classify(&frame, class), Scene::Equipment);
             let mut locator = affix_card::CardLocator::default();
@@ -1015,6 +1024,13 @@ fn run_overlay(
         let scanning_affixes = mode == WorkMode::Equipment && has_affix_targets;
         let wheel_plan = overlay.talisman_plan.as_ref().filter(|_| talisman.is_some());
         let scanning_cards = scanning_affixes || wheel_plan.is_some();
+        let pointer = (cursor.0 as i32, cursor.1 as i32);
+        let item_pointer = if scanning_affixes {
+            ClassFrame::new(&frame_bgra, target.width, target.height)
+                .map_or(pointer, |class| class.equipment_pointer(pointer))
+        } else {
+            pointer
+        };
         let had_affix = affix_scanner.views().iter().any(Option::is_some);
         let trace_hover = affix_trace.as_mut().and_then(|trace| {
             trace.observe_pointer(cursor, (target.width, target.height), scanning_cards, now)
@@ -1025,10 +1041,10 @@ fn run_overlay(
                 &frame_bgra, (target.width, target.height), plan, cursor.0 as i32, new_frame, trace_hover,
             )
         } else if scanning_affixes {
-            affix_scanner.set_inventory_y(cursor.1 as i32);
+            affix_scanner.set_inventory_y(item_pointer.1);
             affix_scanner.update(
                 &frame_bgra, (target.width, target.height), &variant.gear_affixes,
-                true, cursor.0 as i32, new_frame, trace_hover,
+                true, item_pointer.0, new_frame, trace_hover,
             )
         } else {
             false
@@ -1087,7 +1103,7 @@ fn run_overlay(
             feedback::Feedback {
                 cards,
                 bounds: affix_scanner.card_bounds(),
-                hover_x: Some(cursor.0 as i32),
+                hover_x: Some(item_pointer.0),
                 body_edges: affix_scanner.body_edges,
                 issue: affix_issue,
                 ..Default::default()
