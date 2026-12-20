@@ -192,6 +192,9 @@ test('partial import exposes raw unknown slot as text, leaves skills available a
   const build = {...legacy, source:{season:16,channel:'ptr',revision:'321',issues:[issue]},
     variants:[{name:'开荒',nodes:[{name:'突刺打击',points:1,kind:'skill'}]}]};
   context.show(build,0,13,true,'25Cq');
+  assert.equal(elements.restore.hidden,true);
+  assert.equal(elements.restore.textContent,'');
+  context.show(build,0,13,true,build.bd);
   assert.match(elements.source.textContent,/S16.*ptr/);
   assert.match(elements['snapshot-info'].textContent,/本机缓存.*321/);
   assert.equal(elements['import-issues'].hidden,false);
@@ -201,7 +204,7 @@ test('partial import exposes raw unknown slot as text, leaves skills available a
   context.browse('gear');
   assert.match(elements.empty.textContent,/未读到/);
   assert.equal(elements.restore.hidden,false);
-  assert.match(elements.restore.textContent,/25Cq/);
+  assert.equal(elements.restore.textContent,'恢复本攻略完整版本');
   elements.restore.onclick();
   assert.deepEqual(messages.shift(),{restore:true,build_key:13});
   context.show({...legacy,source:{revision:'322',issues:[]}},0,14,false,null);

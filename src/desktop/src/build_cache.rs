@@ -4,7 +4,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{fs, io, path::Path};
 
-const COMPLETE: &str = "last-complete.json";
 const LAST: &str = "last.json";
 
 pub fn valid_id(id: &str) -> bool {
@@ -82,7 +81,17 @@ pub fn imported(home: &Path, id: &str, raw: &str) -> Result<Value> {
 
 fn apply_preferences(home: &Path, build: &mut Value) {
     let id = build["bd"].as_str().unwrap();
-    if let Ok(bytes) = fs::read(home.join(format!("core-{id}.json"))) {
+    let Ok(path) = super::shelf::core_path(home, id) else { return };
+    // Windows opens legacy filenames case-insensitively. Only inherit
+    // preferences when the spelling stored on disk matches this guide.
+    let legacy = || {
+        let name = format!("core-{id}.json");
+        if !home.join(&name).is_file() { return None; }
+        fs::read_dir(home).ok()?.flatten()
+            .find(|entry| entry.file_name().to_str() == Some(name.as_str()))
+            .and_then(|entry| fs::read(entry.path()).ok())
+    };
+    if let Some(bytes) = fs::read(path).ok().or_else(legacy) {
         if let Ok(keys) = serde_json::from_slice::<Vec<String>>(&bytes) {
             build["coreAffixes"] = json!(keys);
         }
@@ -151,15 +160,8 @@ impl Request {
 
 pub fn remember(home: &Path, build: &Value, variant: usize) -> io::Result<()> {
     let data = serde_json::to_vec(&json!({"build":build,"variant":variant}))?;
-    if complete(build) {
-        atomic_bytes(&home.join(COMPLETE), &data)?;
-    }
     atomic_bytes(&home.join(LAST), &data)?;
     super::shelf::save(home, build, variant, &data)
-}
-
-fn load(home: &Path, name: &str) -> Option<(Value, usize)> {
-    decode(home, &fs::read(home.join(name)).ok()?, name == COMPLETE)
 }
 
 // Older InfinityBuilds imports retained the weapon and its mods but skipped
@@ -230,30 +232,31 @@ fn cached_polearm_keeps_source_and_restores_only_the_missing_target() {
     }]));
 }
 
-pub(super) fn decode(home: &Path, data: &[u8], require_complete: bool) -> Option<(Value, usize)> {
+pub(super) fn decode(home: &Path, data: &[u8]) -> Option<(Value, usize)> {
     let mut data: Value = serde_json::from_slice(data).ok()?;
     let mut build = data.get_mut("build")?.take();
     restore_polearm(&mut build);
     let count = validate(&build, true).ok()?.variants.len();
     let index = usize::try_from(data["variant"].as_u64()?).ok()?;
-    if index >= count || (require_complete && !complete(&build)) {
+    if index >= count {
         return None;
     }
     apply_preferences(home, &mut build);
     Some((build, index))
 }
 
-pub fn backup(home: &Path) -> Option<(Value, usize)> {
-    load(home, COMPLETE)
-}
-
 pub fn restore(home: &Path, current: &Value) -> Option<(Value, usize)> {
-    current["bd"].as_str()
-        .and_then(|id| super::shelf::open(home,id))
-        .filter(|(b,_)| complete(b))
-        .or_else(|| backup(home))
+    let id = current["bd"].as_str()?;
+    super::shelf::open(home, id).filter(|(b, _)| {
+        b["source"]["platform"] == current["source"]["platform"] && complete(b)
+    })
 }
 
 pub fn startup(home: &Path) -> Option<(Value, usize)> {
-    load(home, LAST).or_else(|| backup(home))
+    let bytes = fs::read(home.join(LAST)).ok()?;
+    decode(home, &bytes).or_else(|| {
+        // A damaged selection can only recover its own guide.
+        let saved: Value = serde_json::from_slice(&bytes).ok()?;
+        restore(home, &saved["build"])
+    })
 }

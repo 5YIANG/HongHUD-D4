@@ -1267,7 +1267,7 @@ function pasteGuide(raw,online=false,articleUrl){
   const list=$('paste-list');
   list.hidden=true;
   if(!links.length){
-    feedback('未识别到构筑。请使用支持平台的公开链接或暗黑核编号，例如 25BM。',false,true);
+    feedback('未识别到构筑。请使用支持平台的公开链接或暗黑核编号。',false,true);
     $('entry').focus();
   }else if(links.length===1)readGuide(links[0].input,online,articleUrl);
   else{
@@ -2335,8 +2335,9 @@ function show(b,i,key,cached,backup,hints=[],plans={}) {
   $('import-issues').open = false;
   $('issue-count').textContent = '部分导入 · 查看 ' + issues.length + ' 项未确认内容';
   $('issue-list').replaceChildren(...issues.map(issue => node('li',issue)));
-  $('restore').hidden = !backup;
-  $('restore').textContent = backup ? '恢复完整缓存 · ' + backup : '';
+  const canRestore = !!b.bd && backup === b.bd;
+  $('restore').hidden = !canRestore;
+  $('restore').textContent = canRestore ? '恢复本攻略完整版本' : '';
   const title = b.title || b.bd;
   const {heading,credit} = splitTitle(title);
   $('headline').textContent = heading;

@@ -527,7 +527,8 @@ fn run() -> Result<()> {
                     diagnostics_settings::MAX_MB_KEY].iter().any(|&key| cmd.get(key).is_some()) {
                     let error = diagnostics.update(&cmd);
                     ui(&panel,&format!("diagnosticsSettings({})",diagnostics.panel_state(error)));
-                }else if cmd["restore"]==true && pending.is_none() && offered.is_none() {
+                }else if cmd["restore"]==true && cmd["build_key"]==engine.key
+                    && !build_cache::complete(&current) && pending.is_none() && offered.is_none() {
                     let Some((b,i))=build_cache::restore(&home,&current) else{
                         message(&panel,"完整缓存已不可用，当前配装保持不变。",false);
                         return;
@@ -613,11 +614,11 @@ fn run() -> Result<()> {
                     let mut updated=current.clone();
                     updated["coreAffixes"]=json!(keys);
                     let i=engine.saved_variant.unwrap_or(0);
-                    let path=home.join(format!("core-{bd}.json"));
+                    let path=shelf::core_path(&home,bd);
                     match engine.select(&updated,i,false) {
                         Ok(())=>{
                             current=updated;
-                            if let Err(e)=atomic(&path,&json!(keys)){build_error(&mut diagnostics,&panel,e);}
+                            if let Err(e)=path.and_then(|p|atomic(&p,&json!(keys))){build_error(&mut diagnostics,&panel,e);}
                         }
                         Err(e)=>build_error(&mut diagnostics,&panel,e),
                     }

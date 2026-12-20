@@ -17,10 +17,14 @@ fn path(home: &Path, id: &str) -> io::Result<PathBuf> {
     Ok(home.join("guides").join(format!("{key}.guide")))
 }
 
+pub fn core_path(home: &Path, id: &str) -> io::Result<PathBuf> {
+    Ok(path(home, id)?.with_extension("core"))
+}
+
 pub fn open(home: &Path, id: &str) -> Option<(Value, usize)> {
     let bytes = fs::read(path(home, id).ok()?).ok()?;
     let split = bytes.iter().position(|b| *b == b'\n')?;
-    let (build, index) = build_cache::decode(home, &bytes[split + 1..], false)?;
+    let (build, index) = build_cache::decode(home, &bytes[split + 1..])?;
     (build["bd"] == id).then_some((build, index))
 }
 
@@ -231,7 +235,7 @@ pub fn history(home: &Path, id: &str) -> io::Result<Vec<Value>> {
 pub fn version(home: &Path, id: &str, stamp: u64) -> Option<(Value, usize)> {
     let bytes = fs::read(path(home, id).ok()?.with_extension(format!("v{stamp}"))).ok()?;
     let split = bytes.iter().position(|b| *b == b'\n')?;
-    build_cache::decode(home, &bytes[split + 1..], false).filter(|(b, _)| b["bd"] == id)
+    build_cache::decode(home, &bytes[split + 1..]).filter(|(b, _)| b["bd"] == id)
 }
 pub fn note(home: &Path, id: &str, text: &str) -> io::Result<()> {
     let file = path(home, id)?;
