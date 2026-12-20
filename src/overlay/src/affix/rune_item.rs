@@ -30,6 +30,56 @@ pub(super) enum Focus {
     },
 }
 
+// Geometry only invalidates a previous hover. Card identity still requires
+// a fresh frame and the normal visual checks.
+pub(super) fn bag_cells(
+    (width, height): (usize, usize), x: i32, y: Option<i32>,
+) -> impl Iterator<Item = (i32, i32)> {
+    let scale = height as f32 / 1440.;
+    let px = move |n: f32| (n * scale).round() as i32;
+    let column = (0..11)
+        .map(|i| width as i32 - px(98.0 + i as f32 * 73.5))
+        .find(|cx| (*cx - x).abs() <= px(37.));
+    (0..3).filter_map(move |i| {
+        let row = px(1015.5 + 108.5 * i as f32);
+        y.is_none_or(|v| (v - row).abs() <= px(55.)).then_some((column?, row))
+    })
+}
+
+fn white_rail(frame: &[u8], (width, height): (usize, usize)) -> impl Fn(i32, i32, bool, f32) -> bool + '_ {
+    let scale = height as f32 / 1440.;
+    let px = move |n: f32| (n * scale).round() as i32;
+    let bright = move |x: i32, y: i32| {
+        if !(0..width as i32).contains(&x) || !(0..height as i32).contains(&y) {
+            return false;
+        }
+        let i = (y as usize * width + x as usize) * 4;
+        frame[i] >= 161 && frame[i + 1] >= 178 && frame[i + 2] >= 180
+    };
+    move |cx: i32, cy: i32, vertical: bool, offset: f32| {
+        (-3..=3).any(|d| {
+            let a = px(offset + d as f32);
+            (-3..=3)
+                .filter(|&k| {
+                    let b = px(k as f32 * if vertical { 12. } else { 8. });
+                    if vertical {
+                        bright(cx + a, cy + b)
+                    } else {
+                        bright(cx + b, cy + a)
+                    }
+                })
+                .count()
+                >= 5
+        })
+    }
+}
+
+pub(super) fn highlighted(frame: &[u8], size: (usize, usize), (x, y): (i32, i32)) -> bool {
+    let rail = white_rail(frame, size);
+    [-53., 53.].into_iter().all(|d| rail(x, y, false, d))
+        && [-36., 36.].into_iter().all(|d| rail(x, y, true, d))
+}
+
 impl Focus {
     pub(super) fn detect(
         frame: &[u8],
@@ -42,29 +92,7 @@ impl Focus {
         }
         let scale = height as f32 / 1440.;
         let px = |n: f32| (n * scale).round() as i32;
-        let bright = |x: i32, y: i32| {
-            if !(0..width as i32).contains(&x) || !(0..height as i32).contains(&y) {
-                return false;
-            }
-            let i = (y as usize * width + x as usize) * 4;
-            frame[i] >= 161 && frame[i + 1] >= 178 && frame[i + 2] >= 180
-        };
-        let rail = |cx: i32, cy: i32, vertical: bool, offset: f32| {
-            (-3..=3).any(|d| {
-                let a = px(offset + d as f32);
-                (-3..=3)
-                    .filter(|&k| {
-                        let b = px(k as f32 * if vertical { 12. } else { 8. });
-                        if vertical {
-                            bright(cx + a, cy + b)
-                        } else {
-                            bright(cx + b, cy + a)
-                        }
-                    })
-                    .count()
-                    >= 5
-            })
-        };
+        let rail = white_rail(frame, (width, height));
         // The tab changes only the bag. Worn slots have different spacing
         // and larger rims. The top edge can be split by a socket ornament.
         // Require both white sides and the base, never just cursor position.
@@ -98,20 +126,8 @@ impl Focus {
         }
         // Same right-anchored 11-column grid as the equipment bag. Never
         // infer a rune from a drawn icon alone, including the selected tab.
-        let Some(column) = (0..11)
-            .map(|i| width as i32 - px(98.0 + i as f32 * 73.5))
-            .find(|cx| (*cx - x).abs() <= px(37.))
-        else {
-            return Self::Empty;
-        };
-        for i in 0..3 {
-            let row = px(1015.5 + 108.5 * i as f32);
-            if y.is_some_and(|v| (v - row).abs() > px(55.)) {
-                continue;
-            }
-            if [-53., 53.].into_iter().all(|d| rail(column, row, false, d))
-                && [-36., 36.].into_iter().all(|d| rail(column, row, true, d))
-            {
+        for (column, row) in bag_cells((width, height), x, y) {
+            if highlighted(frame, (width, height), (column, row)) {
                 return Self::Cell {
                     x: column,
                     y: row,

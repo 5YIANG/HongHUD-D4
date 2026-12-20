@@ -99,6 +99,8 @@ pub struct BuildVariant {
     pub paragon: Vec<ParagonBoard>,
     #[serde(rename = "paragonTopologyComplete", default)]
     pub paragon_topology_complete: bool,
+    #[serde(rename = "paragonPartial", default)]
+    pub paragon_partial: bool,
     #[serde(rename = "gearAffixes", default)]
     pub gear_affixes: Vec<GearAffixes>,
     // Index of each resolved target into the original variant's gear map.
@@ -307,6 +309,14 @@ pub struct ParagonBoard {
     pub selected: Vec<[u8; 2]>,
     pub glyphs: Vec<ParagonGlyph>,
     pub connection: Option<ParagonConnection>,
+    #[serde(default)]
+    pub connections: Vec<ParagonConnection>,
+}
+
+impl ParagonBoard {
+    pub fn incoming(&self) -> impl Iterator<Item = &ParagonConnection> {
+        self.connection.iter().chain(&self.connections)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

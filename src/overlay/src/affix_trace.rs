@@ -21,6 +21,7 @@ pub struct AffixTrace {
 
 struct Sample {
     at: Instant,
+    source: Option<Instant>,
     grab_ms: f64,
     left: usize,
     cols: usize,
@@ -63,6 +64,7 @@ impl AffixTrace {
         cursor: (f32, f32),
         size: (usize, usize),
         active: bool,
+        now: Instant,
     ) -> Option<Instant> {
         let point = (cursor.0 as i32, cursor.1 as i32);
         if !active || tooltip_crop(size.0, size.1, point).is_none() {
@@ -74,7 +76,6 @@ impl AffixTrace {
             self.end_hover();
             // The pointer is used for latency measurement only.
             self.pointer = Some(point);
-            let now = Instant::now();
             self.hover = Some(now);
             self.before_hover = self.last_dispatch;
             self.presented = [false; 2];
@@ -106,6 +107,7 @@ impl AffixTrace {
         size: (usize, usize),
         cursor: (f32, f32),
         grabbed: Option<(Instant, Instant)>,
+        source: Option<Instant>,
         scanner: Option<AffixFrameTiming>,
     ) {
         let (Some(hover), Some((began, at))) = (self.hover, grabbed) else {
@@ -135,6 +137,7 @@ impl AffixTrace {
         }
         self.frames.push_back(Sample {
             at,
+            source,
             grab_ms: millis(at - began),
             left,
             cols,
@@ -197,25 +200,19 @@ impl AffixTrace {
         let since_hover = |at: Instant| millis(at.saturating_duration_since(hover));
         let mut observed = None;
         let mut readable = None;
-        if let (Some(reference), Some(first)) = (self.frames.back(), view.rows.first()) {
+        let mut gains = Vec::new();
+        if let Some(reference) = self.frames.back() {
             // Track the eventual header and first marked line in earlier captures.
             // A gain below 1 is expected while the tooltip fades in.
-            let regions = [
-                view.tooltip_header(),
-                RectI {
-                    w: first.w.min(200),
-                    ..*first
-                },
-            ];
-            let points: Vec<_> = regions
-                .into_iter()
+            let points: Vec<_> = std::iter::once(view.tooltip_header())
+                .chain(view.rows.first().map(|first| RectI { w: first.w.min(200), ..*first }))
                 .flat_map(|rect| reference.signals(rect))
                 .collect();
             if points.len() >= 20 {
+                gains = self.frames.iter().map(|f| f.gain(&points)).collect();
                 let mut first_visible = None;
                 let mut first_readable = None;
-                for sample in self.frames.iter().rev() {
-                    let gain = sample.gain(&points);
+                for (sample, &gain) in self.frames.iter().zip(&gains).rev() {
                     if gain >= 0.35 {
                         first_visible = Some(sample);
                     } else {
@@ -232,7 +229,7 @@ impl AffixTrace {
             }
         }
         self.write(serde_json::json!({
-            "event":"present", "scan":scan, "slot":view.slot, "rows":view.rows.len(),
+            "event":"present", "scan":scan, "slot":view.slot, "title":view.title, "rows":view.rows.len(),
             "card":card, "header_x":view.tooltip_header().x, "power":view.item_power(),
             "row_centers":view.rows.iter().map(|r| r.y as f32 + r.h as f32 / 2.0).collect::<Vec<_>>(),
             "socket_marks":view.sockets.marks.iter().map(|(r, kind)| {
@@ -240,6 +237,10 @@ impl AffixTrace {
             }).collect::<Vec<_>>(),
             "ms":since_hover(presented), "draw_ms":millis(presented - draw_start),
             "visible_ms":observed, "readable_ms":readable, "working_set_mib":rss,
+            "gains":gains,
+            "source_ms":self.frames.iter().map(|f| f.source.map(|t| {
+                if t < hover { -millis(hover - t) } else { millis(t - hover) }
+            })).collect::<Vec<_>>(),
             "frames":self.frames.iter().map(|f| [since_hover(f.at), f.grab_ms]).collect::<Vec<_>>(),
             "scanner_frames":self.frames.iter().filter_map(|f| f.scanner.as_ref()).collect::<Vec<_>>(),
         }));
@@ -303,7 +304,7 @@ mod tests {
         {
             let mut trace = AffixTrace::with_output(File::create(&path).unwrap());
             let size = (2560, 1440);
-            let hover = trace.observe_pointer((2018.0, 1013.0), size, true).unwrap();
+            let hover = trace.observe_pointer((2018.0, 1013.0), size, true, Instant::now()).unwrap();
             trace.dispatch(1, hover);
             trace.dispatch(2, hover);
             let reply = |scan, card, changed| {
@@ -314,7 +315,7 @@ mod tests {
             trace.completion(reply(1, 1, true));
             trace.completion(reply(2, 0, false));
             assert_eq!(trace.pending, [None, Some(1)]);
-            trace.observe_pointer((1722.0, 1011.0), size, true).unwrap();
+            trace.observe_pointer((1722.0, 1011.0), size, true, Instant::now()).unwrap();
             trace.completion(reply(2, 0, true));
             assert_eq!(trace.pending, [None; 2]);
             trace.dispatch(3, Instant::now());

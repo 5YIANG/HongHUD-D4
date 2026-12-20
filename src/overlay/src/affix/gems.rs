@@ -1006,7 +1006,22 @@ mod tests {
                             .iter()
                             .filter_map(|(name, y)| (*name == "物理伤害增倍").then_some(*y))
                             .collect();
-                        assert_eq!(physical, [731]);
+                        // The exported hammer has physical damage on its gems only.
+                        // A core preference must not promote the unrelated equipment roll.
+                        assert!(!job.targets[resolved.target_index].labels.iter()
+                            .any(|label| label == "物理伤害增倍"));
+                        assert!(physical.is_empty());
+
+                        // Configure that roll explicitly and verify only the real
+                        // affix lights up, never either of the two socket effects.
+                        job.targets[resolved.target_index].labels.push("物理伤害增倍".into());
+                        let response = ocr.read_crop(crop, 1440, &job.pixels, true).unwrap().unwrap();
+                        let result = finish_scan(&job, Some(response)).unwrap().unwrap();
+                        let configured = &result.views[0];
+                        let marked: Vec<_> = configured.stats.iter()
+                            .filter(|(_, name, core)| *core && name == "物理伤害增倍")
+                            .map(|(row, _, _)| configured.rows[*row].y).collect();
+                        assert_eq!(marked, [731]);
                     }
                 } else if card == 0 {
                     assert!(seen.start.is_none());

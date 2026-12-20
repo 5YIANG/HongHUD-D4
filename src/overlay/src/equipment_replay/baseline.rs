@@ -172,7 +172,7 @@ fn measure(scanner: &mut affix::AffixScanner, case: &Case) -> Vec<Observation> {
                 }
             }
         }
-        if let Some(t) = scanner.take_scan_trace() {
+        while let Some(t) = scanner.take_scan_trace() {
             let n = t["scan"].as_u64().unwrap();
             let i = t["card"].as_u64().unwrap() as usize;
             if n > initial_scan && i < sides.len() {

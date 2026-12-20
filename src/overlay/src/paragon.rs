@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 mod guide;
 pub use guide::ParagonGuide;
 mod labels;
+#[cfg(test)]
+mod platform_replay;
 
 const SIDE: usize = 21;
 const GATE: u8 = 6;
@@ -611,7 +613,8 @@ fn planned_boards<'a>(
             return None;
         }
         let mut neighbors = [None; 4];
-        let position = if let Some(connection) = &board.connection {
+        let mut position = None;
+        for connection in board.incoming() {
             let side = SIDES.iter().position(|&d| d == connection.direction)?;
             let opposite = (side + 2) % SIDES.len();
             let parent_index = plans.iter().position(|p| p.board.id == connection.parent)?;
@@ -620,13 +623,20 @@ fn planned_boards<'a>(
             let parent_model = models.iter().find(|m| {
                 m.id == parent.board.id && m.rotation == parent.board.rotation
             })?;
-            if parent.neighbors[side].is_some() || !parent_model.has_gate(side) || !model.has_gate(opposite) {
+            if neighbors[opposite].is_some() || parent.neighbors[side].is_some() || !parent_model.has_gate(side) || !model.has_gate(opposite) {
                 return None;
             }
             parent.neighbors[side] = Some(child_index);
             neighbors[opposite] = Some(parent_index);
             let [dx, dy] = connection.direction;
-            [parent.position[0] + dx, parent.position[1] + dy]
+            let point = [parent.position[0] + dx, parent.position[1] + dy];
+            if position.is_some_and(|p| p != point) {
+                return None;
+            }
+            position = Some(point);
+        }
+        let position = if let Some(point) = position {
+            point
         } else {
             if !plans.is_empty() || !model.cells.contains(&START) {
                 return None;
@@ -680,8 +690,8 @@ fn connection_states(
         }
         states[side] = if let Some(index) = expected {
             let expected = plans[index].board;
-            if neighbor.is_none() && facing == Gate::Empty && expected.connection.as_ref()
-                .is_some_and(|link| link.parent == plan.board.id)
+            if neighbor.is_none() && facing == Gate::Empty && expected.incoming()
+                .any(|link| link.parent == plan.board.id)
             {
                 State::Pending(gate == Gate::Active)
             } else if gate == Gate::Active && facing == Gate::Active {
@@ -1583,7 +1593,7 @@ impl ParagonTracking {
             self.next_scan = Some(now + Duration::from_millis(if tracked.is_some() { 200 } else { 55 }));
             let atlas = self.atlas.get_or_insert_with(|| Arc::new(Atlas::new(&plans, &models)));
             if let Some(search) = search {
-                search.submit_grid(frame, field, atlas.clone());
+                search.submit_grid(frame, field, Some(atlas.clone()));
                 None
             } else {
                 frame.grid(field).and_then(|grid| locate_grid(frame, field, &models, &grid, Some(atlas)))
@@ -1608,7 +1618,7 @@ impl ParagonTracking {
                 let global = origin == Some((m.x - plan.position[0] * SIDE as i32,
                     m.y - plan.position[1] * SIDE as i32));
                 if global || complete || aligned || verified || self.identities.contains(&plan.board.id)
-                    || plan.board.connection.is_none()
+                    || plan.board.incoming().next().is_none()
                 {
                     let (x, y) = alignment.point(
                         m.x - plan.position[0] * SIDE as i32,
@@ -1762,7 +1772,7 @@ impl ParagonTracking {
             let verified = connections_verified(&states) || (sensed.is_some()
                 && (self.atlas_verified || observed.contains(&ConnectionState::Aligned)));
             // The starting board can be identified even with its exit offscreen.
-            if !verified && !(plan.board.connection.is_none() && sensed.is_some()) {
+            if !verified && !(plan.board.incoming().next().is_none() && sensed.is_some()) {
                 continue;
             }
             let before = result.marks.len();
@@ -1936,6 +1946,42 @@ mod tests {
         assert_eq!(glyph.label.as_deref(), Some("利用"));
         assert!((x - 2276.).hypot(y - 434.) <= 3., "glyph ({x}, {y})");
         println!("visible={} glyph=({x},{y})", shown.len());
+        assert!(solve(false).marks.is_empty());
+    }
+
+    #[test]
+    fn isolated_board_replay_only_marks_visible_nodes_after_confirmation() {
+        let selection: crate::desktop_session::Selection =
+            serde_json::from_str(include_str!("../../../test/fixtures/paragon/25bm-v5.json")).unwrap();
+        let mut build = selection.build;
+        let variant = &mut build.variants[selection.variant];
+        variant.paragon.retain(|b| b.glyphs.iter().any(|g| g.name == "利用"));
+        assert_eq!(variant.paragon.len(), 1);
+        variant.paragon[0].connection = None;
+        variant.paragon_partial = true;
+        variant.paragon_topology_complete = false;
+        let build = Arc::new(build);
+        let mut pixels = image::open("../../test/fixtures/paragon/eternal-zoom.png").unwrap().into_rgba8();
+        for pixel in pixels.pixels_mut() { pixel.0.swap(0, 2); }
+        let frame = Frame { pixels: pixels.as_raw(), width: 2560, height: 1440 };
+        let class = crate::ClassFrame::new(frame.pixels, frame.width, frame.height).unwrap();
+        let crate::scene::Scene::Paragon(field) = crate::scene::classify(&frame, class) else { panic!() };
+        let mut guide = ParagonGuide::new(std::path::Path::new("../../data"));
+        guide.enable_background(build.clone(), selection.variant).unwrap();
+        let mut solve = |confirmed| {
+            guide.poll_background();
+            guide.update(&frame, field, &build, &build.variants[selection.variant], confirmed, (2094.,636.), false)
+        };
+        assert!(solve(false).marks.is_empty());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let view = solve(true);
+            assert!(view.portals.is_empty() && view.marks.iter().all(|m| m.kind != MarkKind::Gate));
+            if view.visible_marks(2560,1440).any(|(m,(x,y))|
+                m.label.as_deref()==Some("利用") && (x-2276.).hypot(y-434.)<=3.) { break; }
+            assert!(Instant::now() < deadline, "isolated glyph was not recognized");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(solve(false).marks.is_empty());
     }
 
@@ -2402,10 +2448,37 @@ mod tests {
     }
 
     #[test]
+    fn two_entrances_must_resolve_to_the_same_board_position() {
+        let mut variant: BuildVariant = serde_json::from_str(r#"{
+            "name":"two entrances","nodes":[],"totalPoints":0,"paragonTopologyComplete":true,
+            "paragon":[
+                {"id":"root","rotation":0,"selected":[],"glyphs":[]},
+                {"id":"north","rotation":0,"selected":[],"glyphs":[],"connection":{"parent":"root","direction":[0,-1]}},
+                {"id":"east","rotation":0,"selected":[],"glyphs":[],"connection":{"parent":"root","direction":[1,0]}},
+                {"id":"both","rotation":0,"selected":[],"glyphs":[],"connections":[
+                    {"parent":"north","direction":[1,0]},{"parent":"east","direction":[0,-1]}]}
+            ]}"#).unwrap();
+        let mut cells = [0; SIDE * SIDE];
+        for side in 0..4 {
+            let (x, y) = gate_cell(side);
+            cells[y as usize * SIDE + x as usize] = GATE;
+        }
+        let mut models = ["root", "north", "east", "both"].map(|id| Rotated { id, rotation: 0, cells });
+        models[0].cells[10 * SIDE + 10] = START;
+        let plans = planned_boards(&variant, &models).unwrap();
+        assert_eq!(plans[3].position, [1, -1]);
+        assert_eq!(plans[3].neighbors, [None, None, Some(2), Some(1)]);
+        assert_eq!(plans[1].neighbors[1], Some(3));
+        assert_eq!(plans[2].neighbors[0], Some(3));
+        variant.paragon[3].connections[1].direction = [0, 1];
+        assert!(planned_boards(&variant, &models).is_none());
+    }
+
+    #[test]
     fn verifies_each_gate_against_the_expected_neighbor() {
         let boards = [
-            ParagonBoard { id: "root".into(), rotation: 0, selected: vec![], glyphs: vec![], connection: None },
-            ParagonBoard { id: "child".into(), rotation: 2, selected: vec![], glyphs: vec![], connection: None },
+            ParagonBoard { id: "root".into(), rotation: 0, selected: vec![], glyphs: vec![], connection: None, connections: vec![] },
+            ParagonBoard { id: "child".into(), rotation: 2, selected: vec![], glyphs: vec![], connection: None, connections: vec![] },
         ];
         let plans = [
             PlannedBoard { board: &boards[0], position: [0, 0], neighbors: [Some(1), None, None, None] },

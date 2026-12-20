@@ -1,4 +1,5 @@
 use crate::telemetry::{self, Level};
+mod readback;
 use windows::core::{factory, Error, Interface};
 use std::time::{Duration, Instant};
 use windows::Graphics::Capture::{
@@ -10,7 +11,7 @@ use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -56,7 +57,7 @@ pub struct CapturePace {
 
 enum EquipmentHover {
     Waiting(Instant),
-    Confirming { started: Instant, reads_left: u8 },
+    Confirming { started: Instant },
     Finished,
 }
 
@@ -111,12 +112,12 @@ impl CapturePace {
         if ocr_ready {
             self.finish_equipment_hover();
         } else if let Some(EquipmentHover::Waiting(started)) = self.equipment_hover {
-            self.equipment_hover = Some(EquipmentHover::Confirming { started, reads_left: 3 });
+            self.equipment_hover = Some(EquipmentHover::Confirming { started });
             self.active_until = Some(now + EQUIPMENT_CONFIRMATION_WINDOW);
         }
     }
 
-    // A fading rail from the previous slot can consume all three
+    // A fading rail from the previous slot can consume all available
     // confirmation reads before the new card exists. Only after the
     // scanner discarded it, resume this pointer move's original wait.
     pub fn recover_equipment_hover(&mut self, now: Instant) -> bool {
@@ -160,20 +161,27 @@ impl CapturePace {
     }
 
     pub fn sampled(&mut self, now: Instant, status: CaptureStatus, scene: CaptureScene) {
-        if let (CaptureScene::Equipment, Some(EquipmentHover::Confirming { reads_left, .. })) =
-            (scene, &mut self.equipment_hover)
+        // Keep the last confirmation opportunity. An empty WGC poll does
+        // not prove stability and must not consume a fresh-frame allowance.
+        if matches!(scene, CaptureScene::Equipment)
+            && matches!(self.equipment_hover, Some(EquipmentHover::Confirming { .. }))
+            && !self.active(now)
         {
-            if *reads_left > 0 && self.active_until.is_some_and(|end| now + EQUIPMENT_ACTIVE_INTERVAL <= end) {
-                *reads_left -= 1;
-            } else {
-                self.finish_equipment_hover();
-            }
+            self.finish_equipment_hover();
         }
         // WGC can keep delivering frames for an otherwise static UI, so
         // only scene or input activity keeps an active scene in its burst.
         let interval = match (status, scene, self.active(now)) {
             (CaptureStatus::Error, _, _) => Duration::from_millis(30),
             (_, CaptureScene::Idle, _) => Duration::from_millis(96),
+            // Only a located card gets fast reads, bounded by the original
+            // 100 ms window. Blank space remains at 30 ms.
+            (_, CaptureScene::Equipment, true) if matches!(
+                self.equipment_hover, Some(EquipmentHover::Confirming { .. })
+            ) => match status {
+                CaptureStatus::Unchanged => Duration::from_millis(3),
+                _ => Duration::from_millis(14),
+            },
             (_, CaptureScene::Equipment, true) => EQUIPMENT_ACTIVE_INTERVAL,
             (_, CaptureScene::Equipment, false) => Duration::from_millis(70),
             (_, CaptureScene::Tree | CaptureScene::Warplan, true) => Duration::from_millis(16),
@@ -318,13 +326,15 @@ pub fn primary_screen_size() -> (usize, usize) {
 /// - Automatically hides cursor & Win11 yellow border
 /// - Lazily created when Diablo IV is active and automatically rebuilt on HWND/size change
 struct WgcWindowBackend {
+    trace_frames: bool,
+    source_time: Option<i64>,
     device: ID3D11Device,
     ctx: ID3D11DeviceContext,
     winrt_device: IDirect3DDevice,
     _item: GraphicsCaptureItem,
     frame_pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
-    staging_full: Option<ID3D11Texture2D>,
+    staging: Option<((usize, usize), ID3D11Texture2D)>,
     width: usize,
     height: usize,
 }
@@ -374,13 +384,15 @@ impl WgcWindowBackend {
             session.StartCapture()?;
 
             Ok(Self {
+                trace_frames: std::env::var_os("D4_AFFIX_TRACE").is_some(),
+                source_time: None,
                 device,
                 ctx,
                 winrt_device,
                 _item: item,
                 frame_pool,
                 session,
-                staging_full: None,
+                staging: None,
                 width: size.Width as usize,
                 height: size.Height as usize,
             })
@@ -415,7 +427,7 @@ impl WgcWindowBackend {
                 )
                 .map_err(|_| CaptureStatus::Error)?;
             (self.width, self.height) = (size.Width as usize, size.Height as usize);
-            self.staging_full = None;
+            self.staging = None;
             return Err(CaptureStatus::Unchanged);
         }
         Ok(frame)
@@ -426,6 +438,9 @@ impl WgcWindowBackend {
             Ok(frame) => frame,
             Err(status) => return status,
         };
+        if self.trace_frames {
+            self.source_time = frame.SystemRelativeTime().ok().map(|t| t.Duration);
+        }
         unsafe {
             let Ok(surface) = frame.Surface() else {
                 let _ = frame.Close();
@@ -453,8 +468,11 @@ impl WgcWindowBackend {
                 let _ = frame.Close();
                 return CaptureStatus::Unchanged;
             };
-            if self.staging_full.is_none() {
+            let size = (target.width, target.height);
+            if self.staging.as_ref().map(|s| s.0) != Some(size) {
                 let mut sdesc = desc;
+                sdesc.Width = target.width as u32;
+                sdesc.Height = target.height as u32;
                 sdesc.Usage = D3D11_USAGE_STAGING;
                 sdesc.BindFlags = 0;
                 sdesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
@@ -469,42 +487,32 @@ impl WgcWindowBackend {
                     let _ = frame.Close();
                     return CaptureStatus::Error;
                 }
-                self.staging_full = stg;
+                self.staging = stg.map(|tex| (size, tex));
             }
 
-            let Some(staging) = &self.staging_full else {
+            let Some((_, staging)) = &self.staging else {
                 let _ = frame.Close();
                 return CaptureStatus::Error;
             };
 
             let _readback = crate::telemetry::span("capture_wgc_readback");
-            self.ctx.CopyResource(staging, &tex);
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            let ok = self
-                .ctx
-                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                .is_ok();
-            if ok {
-                let row_bytes = target.width * 4;
-                let total = row_bytes * target.height;
-                if out_bgra.len() != total {
-                    out_bgra.resize(total, 0);
-                }
-                let pitch = mapped.RowPitch as usize;
-                let src_ptr = mapped.pData as *const u8;
-                for y in 0..target.height {
-                    let offset = (top + y) * pitch + left * 4;
-                    let src_slice = std::slice::from_raw_parts(src_ptr.add(offset), row_bytes);
-                    out_bgra[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src_slice);
-                }
-                self.ctx.Unmap(staging, 0);
-            }
-            let _ = frame.Close();
-            if ok {
-                CaptureStatus::NewFrame
+            if size == (fw, fh) {
+                self.ctx.CopyResource(staging, &tex);
             } else {
-                CaptureStatus::Error
+                // The window frame is not part of the client's BGRA image.
+                let region = D3D11_BOX {
+                    left: left as u32,
+                    top: top as u32,
+                    front: 0,
+                    right: (left + target.width) as u32,
+                    bottom: (top + target.height) as u32,
+                    back: 1,
+                };
+                self.ctx.CopySubresourceRegion(staging, 0, 0, 0, 0, &tex, 0, Some(&region));
             }
+            let status = readback::receive(&self.ctx, staging, size, out_bgra);
+            let _ = frame.Close();
+            status
         }
     }
 }
@@ -689,8 +697,8 @@ mod tests {
         assert_eq!(pace.equipment_hover_started(), Some(start));
         pace.observe_equipment_hover(at(210), false);
         pace.sampled(at(210), CaptureStatus::NewFrame, scene);
-        assert!(!pace.ready(at(239)));
-        assert!(pace.ready(at(240)));
+        assert!(!pace.ready(at(223)));
+        assert!(pace.ready(at(224)));
         pace.observe_equipment_hover(at(240), true);
         pace.sampled(at(240), CaptureStatus::NewFrame, scene);
         pace.equipment_scan_activity(at(250));
@@ -717,16 +725,20 @@ mod tests {
             assert!(pace.ready(at(ms + 30)));
         }
         pace.sampled(at(290), CaptureStatus::Unchanged, scene);
+        assert!(!pace.ready(at(292)));
+        assert!(pace.ready(at(293)));
+        pace.sampled(at(293), CaptureStatus::Unchanged, scene);
+        assert!(pace.ready(at(296)));
+        pace.sampled(at(306), CaptureStatus::NewFrame, scene);
         assert_eq!(pace.equipment_hover_started(), None);
-        assert!(!pace.ready(at(359)));
-        assert!(pace.ready(at(360)));
+        assert!(!pace.ready(at(375)));
+        assert!(pace.ready(at(376)));
 
         pace.equipment_hover(at(320));
         pace.observe_equipment_hover(at(520), false);
         pace.sampled(at(520), CaptureStatus::NewFrame, scene);
         pace.sampled(at(591), CaptureStatus::NewFrame, scene);
-        assert!(!pace.ready(at(621)));
-        assert!(pace.ready(at(661)));
+        assert!(pace.ready(at(607)));
         pace.equipment_hover(at(610));
         pace.observe_equipment_hover(at(820), false);
         pace.sampled(at(820), CaptureStatus::NewFrame, scene);
@@ -791,8 +803,10 @@ mod tests {
         assert!(!pace.recover_equipment_hover(at(710)));
         assert_eq!(pace.active_until, Some(at(750)));
         pace.sampled(at(740), CaptureStatus::NewFrame, scene);
+        assert!(pace.ready(at(756)));
+        pace.sampled(at(756), CaptureStatus::NewFrame, scene);
         for frame in 0..60 {
-            let ms = 740 + 70 * frame;
+            let ms = 756 + 70 * frame;
             pace.recover_equipment_hover(at(ms));
             assert!(!pace.ready(at(ms + 69)));
             assert!(pace.ready(at(ms + 70)));
@@ -927,6 +941,21 @@ impl ScreenCapturer {
 
     pub fn backend(&self) -> &'static str {
         if self.wgc.is_some() { "WGC" } else { "GDI" }
+    }
+
+    // WGC timestamps use the QPC clock in 100 ns units. GDI has no equivalent.
+    pub fn trace_source_time(&self) -> Option<Instant> {
+        use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+        let source = self.wgc.as_ref()?.source_time?;
+        let (mut ticks, mut freq) = (0, 0);
+        unsafe { QueryPerformanceFrequency(&mut freq).ok()? };
+        let now = Instant::now();
+        unsafe { QueryPerformanceCounter(&mut ticks).ok()? };
+        let age = (i128::from(ticks) * 10_000_000).checked_div(i128::from(freq))? - i128::from(source);
+        // Some compositors report a scheduled presentation in the future.
+        // Keep that signed offset for diagnostics, never for scheduling.
+        let delta = Duration::from_nanos((age.abs() * 100).try_into().ok()?);
+        if age < 0 { now.checked_add(delta) } else { now.checked_sub(delta) }
     }
 
     pub fn grab(&mut self, out_bgra: &mut Vec<u8>) -> CaptureStatus {

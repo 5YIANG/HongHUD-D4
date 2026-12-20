@@ -48,6 +48,153 @@ pub(crate) struct LocatedCards {
     pub equipped: Option<RectI>,
 }
 
+// Measure the green-black metal rail above the rarity trim. The pale title
+// above it is optional. OCR padding and the two body heights are unrelated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BodyEdges {
+    pub left: i32,
+    pub right: i32,
+    pub left_top: i32,
+    pub right_top: i32,
+}
+
+pub(crate) fn body_edges(
+    frame: &[u8],
+    (w, h): (usize, usize),
+    bounds: [Option<RectI>; 2],
+) -> Option<BodyEdges> {
+    let focus = bounds[0]?;
+    if h < 240 || frame.len() < w * h * 4 {
+        return None;
+    }
+    let scale = |v: i32| (v * h as i32 + 720) / 1440;
+    let step = scale(540);
+    let half = scale(268);
+    let detect = |cx: i32, near: i32| -> Option<i32> {
+        if cx < half || cx + half > w as i32 {
+            return None;
+        }
+        let sample = |y: i32, p: i32| {
+            let i = 4 * (y as usize * w + (cx + p * step / 16) as usize);
+            (frame[i + 1] as i32, frame[i + 2] as i32, frame[i] as i32)
+        };
+        // Reject pale title strips, equipment slots and scene edges. Average
+        // across the rail to tolerate ornament spikes and JPEG chroma loss.
+        const PROBES: [i32; 7] = [-6, -4, -2, 0, 2, 4, 6];
+        let metal = |y: i32, minimum: i32| {
+            let mut total = 0;
+            let mut squares = 0;
+            let mut chroma = 0;
+            let mut hits = 0;
+            for p in PROBES {
+                let (g, r, _) = sample(y, p);
+                total += g;
+                squares += g * g;
+                chroma += g - r;
+                hits += i32::from(g - r >= 3);
+            }
+            hits >= 5 && chroma > 28 && total >= 7 * minimum && total < 7 * 108
+                // A continuous rail has much less variation than mixed scene and HUD pixels.
+                && 7 * squares - total * total < 49 * 22 * 22
+        };
+        let lo = (near - step).max(0);
+        let hi = (near + step).min(h as i32 - scale(20));
+        let mut rails = (lo..hi).filter(|&y| {
+            let (g, r, _) = sample(y, 0);
+            if g < r + 2 && {
+                let (g, r, _) = sample(y, -4);
+                g < r + 2
+            } {
+                return false;
+            }
+            if !metal(y, 48) || !metal(y + scale(3), 24) {
+                return false;
+            }
+            let mut contrast = 0;
+            let mut dark = 0;
+            let mut inside = 0;
+            for p in PROBES {
+                let groove = (scale(8)..=scale(11))
+                    .map(|j| sample(y + j, p).0)
+                    .min()
+                    .unwrap();
+                let trim = (scale(10)..=scale(18))
+                    .map(|j| {
+                        let (g, r, b) = sample(y + j, p);
+                        g.max(r).max(b)
+                    })
+                    .max()
+                    .unwrap();
+                dark += groove;
+                inside += sample(y + scale(20), p).0;
+                contrast += i32::from(trim > groove + 34);
+            }
+            dark < 58 * 7 && inside < 122 * 7 && contrast >= 5
+        });
+        // The character panel has its own metal rail above short equipped
+        // tooltips. Prefer a verified body rail under a pale equipment banner.
+        // The anchor is still the rail itself, even for bannerless items.
+        let first = rails.next()?;
+        let equipped = |&y: &i32| {
+            y >= scale(32) && [-5,-3,3,5].into_iter().all(|p| {
+                [18,25,32].into_iter().all(|d| {
+                    let (g,r,b) = sample(y-scale(d),p);
+                    g > 90 && g.max(r).max(b) - g.min(r).min(b) < 36
+                })
+            })
+        };
+        if equipped(&first) { return Some(first); }
+        Some(rails.find(equipped).unwrap_or(first))
+    };
+    let center = |r: RectI| r.x + r.w / 2;
+    let other = bounds[1].unwrap_or(focus);
+    let (l, r) = if center(focus) < center(other) {
+        (focus, other)
+    } else {
+        (other, focus)
+    };
+    let left = detect(center(l), l.y);
+    let right = if l == r { left } else { detect(center(r), r.y) };
+    // Neighbors may align at the bottom instead of the top. Reserve them
+    // independently of OCR, including when only one item has been read.
+    // A composite capture can include our own previous card. Only reject
+    // speculative neighbors, never a located item. Check the ink width on
+    // a pale banner outside the HongHUD wordmark or legacy title. Unlabelled
+    // items and banners clipped by the viewport remain valid.
+    let neighbor = |cx: i32, near: i32| {
+        let y = detect(cx, near)?;
+        if y >= scale(42) {
+            let green = |dx: i32, dy: i32| {
+                frame[4 * ((y - dy) as usize * w + (cx + dx) as usize) + 1]
+            };
+            let pale = [-193, -184, 184, 193].into_iter().all(|dx| {
+                [18, 25, 32].into_iter().all(|dy| green(scale(dx), scale(dy)) > 90)
+            });
+            if pale {
+                let mut glyphs = (-scale(154)..=scale(154)).filter(|&dx| {
+                    (scale(12)..=scale(39)).filter(|&dy| green(dx, dy) < 60).count()
+                        >= scale(3).max(1) as usize
+                });
+                if let (Some(first), Some(last)) = (glyphs.next(), glyphs.next_back()) {
+                    if last - first > scale(104) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(y)
+    };
+    let extra_left = neighbor(center(l) - step, left.unwrap_or(l.y));
+    let extra_right = neighbor(center(r) + step, right.unwrap_or(r.y));
+    let top = left.or(right).or(extra_left).or(extra_right)?;
+    Some(BodyEdges {
+        left: center(l) - half - if extra_left.is_some() { step } else { 0 },
+        right: center(r) + half + if extra_right.is_some() { step } else { 0 },
+        left_top: extra_left.or(left).unwrap_or(top),
+        right_top: extra_right.or(right).unwrap_or(top),
+    })
+}
+
 impl CardLocator {
     pub(crate) fn find<const COLOR: bool>(
         &mut self,
@@ -205,6 +352,11 @@ impl CardLocator {
             (right, left)
         };
         Some(LocatedCards { hovered, equipped: Some(equipped) })
+    }
+
+    pub(crate) fn lone_equipped_banner(&self) -> bool {
+        self.candidates.iter().max_by_key(|card| card.score)
+            .is_some_and(|card| self.equipped_banner(*card, card.top))
     }
 
     // A short non-set charm and its tall equipped comparison share a
@@ -579,6 +731,67 @@ mod tests {
         let stash = CardLocator::default().find::<false>(&frame, SIZE, 110).unwrap();
         assert_eq!(stash.hovered, equipped);
         assert_eq!(stash.equipped, Some(card.hovered));
+    }
+
+    #[test]
+    fn rail_without_a_banner_and_separate_comparison_height() {
+        let size=(2560,1440);
+        let mut frame=vec![0u8;size.0*size.1*4];
+        let focus=RectI{x:1790,y:360,w:550,h:970};
+        let bounds=[Some(focus),None];
+        assert_eq!(body_edges(&frame,size,bounds),None);
+        for (x,y) in [(1798,419),(1258,265)] {
+            for j in 0..8 {
+                for i in x..x+536 {frame[4*((y+j)*size.0+i)+1]=64;}
+            }
+            for i in x..x+536 {frame[4*((y+14)*size.0+i)+2]=185;}
+            let edge=body_edges(&frame,size,bounds).unwrap();
+            assert_eq!(edge.left_top,y as i32);
+            assert_eq!(edge.right_top,419);
+            assert!(edge.left<=x as i32);
+        }
+        // An equipped banner must still reserve the neighbor. A captured
+        // guide banner at the same location must not move the anchor.
+        for (half, expected) in [(44, 265), (60, 419), (170, 419)] {
+            for y in 225..255 {
+                for x in 1320usize..1730 {
+                    frame[4 * (y * size.0 + x) + 1] =
+                        if x.abs_diff(1525) <= half { 15 } else { 155 };
+                }
+            }
+            assert_eq!(body_edges(&frame, size, bounds).unwrap().left_top, expected);
+        }
+    }
+
+    #[test]
+    fn equipment_rail_wins_over_character_panel_trim() {
+        let size = (2048, 1152);
+        let mut frame = vec![0u8; size.0 * size.1 * 4];
+        let bounds = [Some(RectI { x: 1508, y: 116, w: 430, h: 900 }), None];
+        for top in [57, 223] {
+            for x in 1510..1935 {
+                for y in top..top + 6 {
+                    frame[4 * (y * size.0 + x) + 1] = 64;
+                }
+                frame[4 * ((top + 11) * size.0 + x) + 2] = 185;
+            }
+        }
+        for y in 190..215 {
+            for x in 1520..1925 {
+                let i = 4 * (y * size.0 + x);
+                frame[i..i+3].fill(156);
+            }
+        }
+        assert_eq!(body_edges(&frame, size, bounds).unwrap().left_top, 223);
+    }
+
+    #[test]
+    fn helm_ignores_scene_at_screen_top() {
+        let image = fixture("25cq-helm.png");
+        let size = (image.width() as usize, image.height() as usize);
+        let bounds = [Some(RectI { x: 1270, y: 0, w: 592, h: 1316 }), None];
+        let edges = body_edges(&image, size, bounds).unwrap();
+        assert!((164..=170).contains(&edges.left_top), "{edges:?}");
     }
 
     fn fixture(name: &str) -> image::RgbaImage {

@@ -397,7 +397,7 @@ impl BuildData {
             if let Some(items) = source.fields.get("charms").filter(|v| !v.is_null()) {
                 charms |= items.as_array().is_none_or(|items| {
                     items.iter().enumerate().any(|(idx, item)| {
-                        !item.as_object().is_some_and(serde_json::Map::is_empty)
+                        !item.is_null() && !item.as_object().is_some_and(serde_json::Map::is_empty)
                             && self.charm_target(i, idx).is_none_or(|c| c.unresolved != 0)
                     })
                 });
@@ -440,6 +440,20 @@ mod tests {
 
     fn parse(raw: &Value) -> BuildData {
         BuildData::deserialize(raw).unwrap().with_item_power()
+    }
+
+    #[test]
+    fn empty_charm_slots_are_not_failed_matches_but_unknown_items_stay_unresolved() {
+        let mut raw = fixture();
+        raw["variants"][0]["source"]["charms"] = json!([null, {}, null]);
+        assert_eq!(parse(&raw).unresolved_inserts(), (false, false));
+        raw["variants"][0]["source"]["charms"][1] = json!({
+            "type":"Charm", "name":"Phoba of Practiced Technique",
+            "mods":[{"name":"Talisman_Charm_Movement_Speed"}]
+        });
+        let build = parse(&raw);
+        assert_eq!(build.unresolved_inserts(), (false, true));
+        assert!(build.charm_target(0, 1).is_none());
     }
 
     #[test]

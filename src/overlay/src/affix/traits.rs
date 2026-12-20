@@ -11,7 +11,7 @@ pub(super) struct Observed {
     pub(super) quality_bonus: Option<u32>,
     transmuted: bool,
     marks: Vec<String>,
-    uncertain_temper: bool,
+    pub(super) uncertain_temper: bool,
     pub(super) indestructible: Option<RectI>,
 }
 
@@ -481,6 +481,8 @@ fn planned(build: &BuildData, variant: &BuildVariant, index: usize) -> Vec<Strin
     let Some(mods) = item["mods"].as_array() else { return lines };
     let Some(target) = variant.gear_affixes.get(index) else { return lines };
     let mut greater = Vec::new();
+    // A plan designates at most one final masterworked affix per item.
+    let single = mods.iter().filter(|m| !m["critLevel"].is_null() && m["critLevel"] != 0).count() == 1;
     for m in mods {
         let Some(key) = m["name"].as_str() else { continue };
         let Some(entry) = build.gear_mods.get(key) else { continue };
@@ -513,8 +515,8 @@ fn planned(build: &BuildData, variant: &BuildVariant, index: usize) -> Vec<Strin
         if m["greater"] == true {
             greater.push(term.clone());
         }
-        if let Some(n) = m["critLevel"].as_u64().filter(|v| *v > 0) {
-            lines.push(format!("攻略强化 {n} · {term}"));
+        if single && m["critLevel"] == 1 {
+            lines.push(format!("攻略精造 · {term}"));
         }
     }
     if !greater.is_empty() {
@@ -685,13 +687,13 @@ mod tests {
                     .count();
                 assert_eq!(lines.iter().filter(|l| l.starts_with("制作候选")).count(), typed, "{path:?} {i}");
                 recipes += typed;
-                crit += lines.iter().filter(|l| l.starts_with("攻略强化")).count();
+                crit += lines.iter().filter(|l| l.starts_with("攻略精造")).count();
             }
             if build.bd == "25BM" && idx == 4 {
                 let index = variant.gear_affixes.iter().position(|g| g.slot == "头盔").unwrap();
                 let guide = planned(&build, variant, index);
                 assert!(guide.contains(&"攻略回火 · 护甲值 2000".to_owned()));
-                assert!(guide.contains(&"攻略强化 1 · 点全元素抗性".to_owned()));
+                assert!(guide.contains(&"攻略精造 · 点全元素抗性".to_owned()));
                 assert!(guide.contains(&"制作候选 · 老练持久".to_owned()));
                 build.class_name = "Unknown".into();
                 let changed = planned(&build, &build.variants[idx], index);
@@ -1236,7 +1238,7 @@ mod eternal_tests {
                     assert_eq!(view.traits.marks, marks);
                     assert_eq!(view.stats.len(), 4);
                     assert!(lines.contains(&format!("本件品质 {quality}（+25） · 已嬗变")));
-                    assert!(lines.iter().any(|s| s.starts_with("攻略强化 1 · ")));
+                    assert!(lines.iter().any(|s| s.starts_with("攻略精造 · ")));
                     let pants = base == 2505;
                     let missing: Vec<_> = view.missing_lines().collect();
                     println!("{file} F8 missing={missing:?}");

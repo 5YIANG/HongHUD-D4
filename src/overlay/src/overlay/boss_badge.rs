@@ -184,7 +184,8 @@ fn badge_stays_below_clock_and_keeps_digits_visible() {
     use BossBadge::*;
 
     // Render the top-right strip only. No desktop capture or presentation.
-    let layer = Direct2DOverlay::layer(576, 2304, vec![]).unwrap();
+    let mut layer = Direct2DOverlay::layer(576, 2304, vec![]).unwrap();
+    layer.resize_surface(576, 2304).unwrap();
     let output = std::env::var_os("HONGHUD_BADGE_PREVIEW").map(std::path::PathBuf::from);
     unsafe {
         let area = RECT {
@@ -271,6 +272,7 @@ fn minimap_markers_do_not_move_the_badge() {
     use windows::Win32::Graphics::Gdi::GetPixel;
     // Actual client size and outer minimap edges from the reported screenshot.
     let mut hud = Direct2DOverlay::layer(2555, 1438, vec![]).unwrap();
+    hud.resize_surface(2555, 1438).unwrap();
     unsafe {
         let area = RECT {
             left: 0,

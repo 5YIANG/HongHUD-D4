@@ -5,6 +5,8 @@
 ## 玩家与运行
 
 - [洪哥暗黑4助手使用说明](player-guide.md)
+- [Mobalytics 第 16 赛季 79 条字段核验明细](mobalytics-s16-audit.md)
+- [五平台构筑导入、部分配置、第 16 赛季多职业原文实测与 74542 回放](import-platforms.md)
 - [地狱狂潮蠕虫候选点](hellwyrm.md)
 - [release-highlights](release-highlights.md)
 
@@ -26,6 +28,7 @@
 
 - [HongHUD 暗黑核高亮执行总清单](highlight-roadmap.md)
 - [装备卡逐项验收](equipment-highlight-todo.md)
+- [游戏内统一合成、装备目标卡、重复悬停复用、淡入文字恢复与 OCR 分段实测](card-composition.md)
 - [高亮第一阶段试用验收](highlight-phase1-acceptance.md)
 - [暗黑核高亮覆盖表](highlight-coverage.md)
 - [02 · 双卡实机基线与回放](highlight-baseline.md)

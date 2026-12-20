@@ -31,7 +31,7 @@
 <button id="scrim" aria-label="收起攻略库" hidden></button>
 <main id="reading">
   <section class="hero" aria-labelledby="headline">
-    <div class="hero-copy"><div class="eyebrow"><span id="source">暗黑核配装</span><button id="star-current" hidden aria-pressed="false">☆ 收藏</button></div><h1 id="headline">建立你的攻略库</h1></div>
+    <div class="hero-copy"><div class="eyebrow"><span id="source">构筑来源</span><button id="open-source" class="quiet" hidden>原页 ↗</button><button id="open-article" class="quiet" hidden>原文 ↗</button><button id="star-current" hidden aria-pressed="false">☆ 收藏</button></div><h1 id="headline">建立你的攻略库</h1></div>
     <div id="active" class="variant-bar" hidden>
       <div class="variant-select"><label for="variants">当前方案</label><select id="variants"></select></div>
       <button id="refresh" class="quiet">检查更新</button>
@@ -50,9 +50,17 @@
     <header class="import-head"><h2 id="import-title">导入攻略</h2><button id="cancel-import" aria-label="关闭导入">×</button></header>
     <section id="importer">
       <form id="form">
-        <label for="entry">暗黑核攻略链接或编号</label>
+        <label for="entry">构筑链接、攻略链接或暗黑核编号</label>
         <div class="entry-row"><input id="entry" placeholder="例如 25BM，或粘贴分享文本" maxlength="16384" required autocomplete="off" spellcheck="false" aria-describedby="feedback"><button type="button" id="paste-guide" class="secondary">粘贴</button></div>
         <div id="paste-list" hidden></div>
+        <nav id="guide-sites" aria-label="在浏览器中查找攻略">
+          <span>查找攻略 ↗</span>
+          <a href="https://www.d2core.com/d4/builds">暗黑核</a>
+          <a href="https://maxroll.gg/d4/build-guides">Maxroll</a>
+          <a href="https://d4builds.gg/">D4Builds</a>
+          <a href="https://mobalytics.gg/diablo-4/builds">Mobalytics</a>
+          <a href="https://infinitybuilds.gg/zh/builds">InfinityBuilds</a>
+        </nav>
         <p id="feedback" role="status"></p>
         <div class="import-actions"><button type="button" class="secondary" id="abort-guide">取消</button><button id="go" class="primary">读取攻略</button></div>
       </form>
@@ -60,6 +68,7 @@
     <section id="offer" hidden>
       <div id="offer-meta"><div id="offer-seal"></div><div><h3 id="offer-title" tabindex="-1"></h3><p id="offer-source"></p></div></div>
       <div id="offer-note" role="status"></div>
+      <div id="related-builds" hidden></div>
       <div id="diff-box" hidden></div>
       <div id="offer-options" aria-label="选择方案"></div>
       <div class="import-actions"><button class="quiet" id="offer-back">返回</button><button id="offer-online" class="quiet">重新联网读取</button><button id="offer-save" class="secondary">仅收藏</button><button id="offer-use" class="primary">导入并使用</button></div>
@@ -68,7 +77,7 @@
   <dialog id="guide-tools" class="surface"><div class="section-heading"><h2 id="tools-title"></h2><button id="tools-close" aria-label="关闭攻略操作">×</button></div><div id="tools-content"></div></dialog>
   <div id="import-toast" hidden role="status"></div>
   <section id="welcome" class="surface">
-    <button class="primary" id="first-import">导入暗黑核攻略　Ctrl + V</button><h2>游戏内高亮</h2>
+    <button class="primary" id="first-import">导入构筑　Ctrl + V</button><h2>游戏内高亮</h2>
     <dl class="guide"><div><dt>装备</dt><dd>悬停背包或仓库装备，查看目标词条。</dd></div><div><dt>技能树</dt><dd>打开技能页，查看攻略选用的节点。</dd></div><div><dt>巅峰盘</dt><dd>打开盘面，查看节点、雕文与接门。</dd></div><div><dt>战争计划</dt><dd>按右侧分支查看攻略加点图和目标点数。</dd></div></dl>
   </section>
   <section id="library" hidden aria-label="浏览当前攻略">
@@ -80,7 +89,7 @@
       <button role="tab" id="tab-warplan" data-page="warplan" aria-controls="reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 22V3 M5 4Q9 1 13 4T21 4L18 9L21 14Q17 17 13 14T5 14"/></svg>战争计划 <small></small></button>
     </div>
     <div id="reader" role="tabpanel" aria-labelledby="tab-gear">
-      <div class="section-heading"><h2 id="list-title"></h2><span id="context-hint"></span>
+      <div class="section-heading"><h2 id="list-title"></h2><button id="gear-key" aria-haspopup="dialog" aria-controls="gear-legend">图标与颜色</button><span id="context-hint"></span>
         <div id="gear-modes" hidden><button id="overview" aria-pressed="true">角色总览</button><button id="compare" aria-pressed="false">词条对照</button></div>
       </div>
       <p id="class-hint" hidden></p>
@@ -91,6 +100,12 @@
   </section>
 </main>
 </div>
+<dialog id="gear-legend" aria-labelledby="legend-title" class="surface">
+  <form method="dialog" class="section-heading"><h2 id="legend-title"></h2><button class="quiet" id="legend-close">关闭</button></form>
+  <input type="search" id="legend-search" autocomplete="off" autofocus>
+  <div id="legend-results" tabindex="0"></div>
+  <p id="legend-note"></p>
+</dialog>
 <dialog id="forget-guide" aria-labelledby="forget-heading" class="surface">
   <h2 id="forget-heading">从攻略库移除？</h2>
   <p id="forget-description"></p>
@@ -128,8 +143,16 @@
 <dialog id="settings" class="surface" aria-labelledby="settings-title">
   <form method="dialog">
     <div class="section-heading"><h2 id="settings-title">设置</h2><button class="quiet">关闭</button></div>
+    <label class="settings-select" for="game-language">攻略中的游戏数据
+      <select id="game-language" aria-describedby="game-language-help" disabled>
+        <option value="zhCN">简体中文</option>
+        <option value="enUS">English</option>
+      </select>
+    </label>
+    <p id="game-language-help" class="settings-detail">只影响助手内的游戏名称与描述。单语言内容保留原文，游戏高亮保持不变。</p>
     <label class="check-option"><input id="always-show-details" type="checkbox" aria-describedby="details-help" disabled>一直显示装备词条对照</label>
     <p id="details-help" class="settings-detail">悬停装备时自动展开，移开后收起。关闭此项可用 F8 手动切换。</p>
+    <button type="button" class="quiet" id="settings-gear-key" aria-haspopup="dialog" aria-controls="gear-legend">查询装备图标与颜色</button>
     <fieldset id="hellwyrm-options" disabled class="map-options" aria-describedby="hellwyrm-help">
       <legend>地狱狂潮 · 蠕虫候选点</legend>
       <div class="map-views">

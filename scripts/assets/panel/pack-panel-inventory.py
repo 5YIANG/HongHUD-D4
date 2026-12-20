@@ -1,5 +1,7 @@
 """Refresh the desktop panel artwork from the read-only client and local exports."""
 import argparse
+import re
+import struct
 import io
 import json
 import subprocess
@@ -16,7 +18,7 @@ root = Path(__file__).resolve().parents[3]
 preview = args.preview.resolve()
 sys.path.insert(0, str(root / "experiments/build-planner"))
 sys.argv = [sys.argv[0], args.client]
-from client_archive import cfg, crop, icons, d, atlas
+from client_archive import cfg, crop, icons, d, atlas, loc, meta, t, f
 from PIL import Image
 
 data = root / "data"
@@ -33,8 +35,41 @@ assets = {k: (pack[p:p+n], origin) for k, (p,n,origin) in index.items()}
 
 def put(key, frame):
     dest = io.BytesIO()
-    crop(frame).save(dest, "WEBP", lossless=True)
+    art = crop(frame)
+    if key == "card-base":
+        art = art.convert("RGB").point([min(255, c + d) for d in (13, 11, 10) for c in range(256)])
+    elif key in ("card-tl", "card-tr", "card-bl", "card-br", "card-left", "card-right",
+                 "card-top", "card-bottom", "tooltip-titlebar"):
+        gain = 1.07 if key == "tooltip-titlebar" else 1.29
+        art = art.convert("RGBA").point([min(255, round(c * gain)) for c in range(256)] * 3
+                                         + list(range(256)))
+    art.save(dest, "WEBP", lossless=True)
     assets[key] = (dest.getvalue(), f"client/{build}/{icons[frame][0]}/{frame}")
+
+
+# Bake the tooltip's linear-light blend for both sRGB source-over renderers.
+# Preserve base texture detail through the transparent parts of each tile.
+# The neutral level and midtone gain are measured on 1440p client captures.
+def tooltip_layer(tiles):
+    from math import sqrt
+    from functools import lru_cache
+
+    @lru_cache(None)
+    def channel(c, a, base):
+        alpha = a / 255
+        opacity = sqrt(alpha)
+        gain = 1 + 0.14 * (1 - (c / 255) ** 2)
+        value = ((gain * c) ** 2.2 * alpha + base ** 2.2 * (1 - alpha)) ** (1 / 2.2)
+        return min(255, max(0, round(base + (value - base) / opacity)))
+
+    def convert(pixel):
+        r, g, b, a = pixel
+        if not a:
+            return pixel
+        return channel(r, a, 33), channel(g, a, 31), channel(b, a, 28), round(sqrt(a * 255))
+
+    pixels = tiles.get_flattened_data() if hasattr(tiles, "get_flattened_data") else tiles.getdata()
+    tiles.putdata([convert(p) for p in pixels])
 
 
 # Compact inventory frames. The padded variants in the same atlas have different UVs.
@@ -45,6 +80,8 @@ for name, frame in dict(common=3351808818, magic=1362789514, rare=2981962611,
     put("inventory-" + name, frame)
 put("inventory-socket", 376327111)
 put("inventory-stone", 2378938754)
+assert icons[199549110][0] == 456381
+put("tooltip-titlebar", 199549110)
 # Repack the nine UVs into CSS border-image order without resampling.
 for grade, texture in dict(common=602969, magic=602965, rare=602273, legendary=602944,
                            unique=602967, mythic=2004595, set=602968).items():
@@ -55,15 +92,62 @@ for grade, texture in dict(common=602969, magic=602965, rare=602273, legendary=6
         for col, x in enumerate((1,131,261) if row == 1 else (131,1,261)):
             tiles.paste(sheet.crop((x,y,x+128,y+128)), (128*col,128*row))
     dest = io.BytesIO()
+    tooltip_layer(tiles)
     tiles.save(dest,"WEBP",lossless=True)
     assets["tooltip-"+grade] = (dest.getvalue(), f"client/{build}/{texture}")
 for part, frame in dict(tl=4146987251,tr=3713853190,bl=1477700437,br=1526734248,
                         top=3758777576,bottom=1764126282,left=3780277120,right=202353459,
-                        divider=4137763948,greater=2484882547,bullet=3978023528,
-                        transfiguration=1931182487,masterwork=4243918861,
-                        enhanced=3898583345,temper=416022053,aspect=3759295089,
-                        base=1927892788).items():
+                        divider=4137763948, base=1927892788).items():
     put("card-"+part,frame)
+
+
+def name_hash(name):
+    value = 0
+    for byte in name.encode("ascii"):
+        value = (value * 33 + byte) & 0xffffffff
+    return value
+
+
+# Resolve the exact icon token (case-sensitive) from the 74542 tooltip table.
+ui_icons = loc("UIFontIcons")
+for key, suffix in {
+    "bullet": "AttributeBullet", "greater": "AttributeBullet_GreaterAffix",
+    "masterwork": "AttributeBullet_Masterworked", "enhanced": "AttributeBullet_MasterworkedGreater",
+    "temper-greater": "AttributeBullet_TemperedGreaterAffix", "reroll": "AffixReroll",
+    "transfiguration": "AttributeBullet_Transfigured",
+    "legendary": "AttributeLegendary", "unique": "AttributeUnique", "mythic": "AttributeMythic",
+    "temper": "AttributeTempering",
+    **{"temper-" + group.lower().removesuffix("s"): "AttributeTemper_" + group
+       for group in ("Weapons", "Offensive", "Defensive", "Utility", "Mobility", "Resource")},
+}.items():
+    token = ui_icons["ItemTooltip" + suffix].split(",")[0].removeprefix("{icon:")
+    frame = name_hash(token)
+    assert icons[frame][0] == {"reroll": 3088, "temper": 2429126}.get(key, 48990)
+    put("card-" + key, frame)
+assets.pop("card-aspect", None)
+
+# TemperedItemLabelGroups names use lowercase hashes in Recipe. Its affix
+# array is relative to the 16-byte SNO header. Ignore ambiguous memberships.
+labels = re.findall(rb"[A-Za-z_]{5,}", meta(1841463))
+groups = {name_hash(v.decode().lower()): v.decode().lower().removesuffix("s") for v in labels}
+assert set(groups.values()) == {"weapon", "offensive", "defensive", "utility", "mobility", "resource"}
+affixes = {i: name for g, i, name in t if g == 104}
+memberships = {}
+for g, i, name in t:
+    if g != 49 or "Tempering_" not in name or "meta/" + str(i) not in f:
+        continue
+    recipe = meta(i)
+    group = groups.get(struct.unpack_from("<I", recipe, 236)[0])
+    offset, size = struct.unpack_from("<II", recipe, 248)
+    if not group or not size:
+        continue
+    assert offset + size + 16 <= len(recipe) and size % 4 == 0
+    for (affix,) in struct.iter_unpack("<I", recipe[16+offset:16+offset+size]):
+        if affix in affixes:
+            memberships.setdefault(affixes[affix], set()).add(group)
+temper_groups = {k: next(iter(v)) for k, v in sorted(memberships.items()) if len(v) == 1}
+assert temper_groups["Tempered_Generic_Armor_Tier3"] == "defensive"
+assert "Tempered_Pet_Necro_InheritThorns_Tier3" not in temper_groups
 
 # Subset the three client fonts to characters used by the localized panel.
 from fontTools import subset
@@ -164,6 +248,7 @@ print(len(index), len(result))
 if args.write:
     with tempfile.TemporaryDirectory() as folder:
         pending = Path(folder)
+        (pending / "temper-groups.json").write_text(json.dumps(temper_groups), encoding="utf8")
         (pending / "panel.pack").write_bytes(result)
         (pending / "panel-index.json").write_text(json.dumps(index), encoding="utf8")
         subprocess.run(["node", str(root / "scripts/assets/panel-assets.mjs"),

@@ -2,8 +2,15 @@
 
 mod build_cache;
 mod guide_import;
+mod platform;
+use platform::Source;
 mod shelf;
 mod panel_art;
+mod target_card;
+#[path = "../../shared/card_event.rs"]
+mod card_event;
+#[path = "../../shared/panel_assets.rs"]
+mod panel_assets;
 // A snapshot must be readable by the overlay before it can replace the cache.
 #[allow(dead_code)]
 #[path = "../../shared/build_data/mod.rs"]
@@ -49,6 +56,7 @@ enum Action {
     Update(Value),
     Panel(String),
     Import(u64, String),
+    Verification(u64),
     ImportProgress(u64, &'static str),
 }
 
@@ -72,6 +80,7 @@ fn parse_entry(s: &str) -> Result<(String, Option<usize>)> {
     }
     let url = Url::parse(s).map_err(|_| "请输入暗黑核配装编号或公开分享链接")?;
     if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty() || url.password().is_some() || url.port().is_some()
         || !matches!(url.host_str(), Some("www.d2core.com" | "d2core.com"))
         || url.path() != "/d4/planner"
     {
@@ -191,6 +200,14 @@ impl Drop for Engine {
         self.stop();
     }
 }
+const GUIDE_SITES: [&str; 5] = [
+    "https://www.d2core.com/d4/builds",
+    "https://maxroll.gg/d4/build-guides",
+    "https://d4builds.gg/",
+    "https://mobalytics.gg/diablo-4/builds",
+    "https://infinitybuilds.gg/zh/builds",
+];
+
 fn panel_document() -> String {
     let styles = include_str!("../web/panel.css").replace("__CITADEL__", &STANDARD.encode(include_bytes!("../web/citadel.jpg")));
     include_str!("../web/panel.html")
@@ -207,7 +224,8 @@ fn panel_document() -> String {
         .replace("/* PANEL_CSS */", &styles)
         .replace(
             "/* PANEL_JS */",
-            &include_str!("../web/panel.js").replace("/* OVERLAY_STATES */", &overlay_states::script()),
+            &concat!(include_str!("../web/panel.js"),"\n",include_str!("../web/target_card.js"))
+                .replace("/* OVERLAY_STATES */", &overlay_states::script()),
         )
 }
 fn ui(panel: &WebView, js: &str) {
@@ -228,7 +246,7 @@ fn show(panel: &WebView, engine: &Engine, b: &Value, i: usize, cached: bool) {
     };
     let (hints, plans) = build_cache::panel_guides(b);
     let class_hints = json!(hints);
-    ui(panel, &format!("show({b},{i},{},{cached},{},{class_hints},{plans})", engine.key, json!(backup)));
+    ui(panel, &format!("show({b},{i},{},{cached},{},{class_hints},{plans});cacheTargetCards({})", engine.key, json!(backup),engine.revision));
     show_shelf(panel, &engine.home, None);
 }
 fn build_error(diagnostics: &mut Diagnostics, panel: &WebView, error: impl std::fmt::Display) {
@@ -236,6 +254,7 @@ fn build_error(diagnostics: &mut Diagnostics, panel: &WebView, error: impl std::
     message(panel, &error.to_string(), false);
 }
 
+#[cfg(test)]
 fn planner_view(
     context: &mut WebContext,
     window: &tao::window::Window,
@@ -243,20 +262,29 @@ fn planner_view(
     ticket: u64,
     id: &str,
 ) -> wry::Result<WebView> {
-    let source = format!("{}({},{},true)", include_str!("../web/read_build.js"), json!(id), include_str!("../../shared/catalog.json"));
-    let url = format!("https://www.d2core.com/d4/planner?bd={id}");
+    source_view(context,window,tx,ticket,&Source::parse(id).expect("validated test link"))
+}
+fn source_view(
+    context: &mut WebContext,
+    window: &tao::window::Window,
+    tx: tao::event_loop::EventLoopProxy<Action>,
+    ticket: u64,
+    site: &Source,
+) -> wry::Result<WebView> {
+    let source=site.script();
+    let allowed=site.clone();
+    let host=site.load.host_str().unwrap().to_owned();
     WebViewBuilder::new_with_web_context(context)
-        .with_url(&url)
-        .with_navigation_handler(|s| Url::parse(&s).is_ok_and(|u| {
-            u.scheme() == "https" && u.host_str() == Some("www.d2core.com") && u.path() == "/d4/planner"
-        }))
+        .with_url(site.load.as_str())
+        .with_navigation_handler(move |s| allowed.accepts(&s))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_initialization_script(source)
         .with_ipc_handler(move |r| {
-            if r.uri().host() == Some("www.d2core.com") && r.body().len() < 4_000_000 {
+            if r.uri().host() == Some(host.as_str()) && r.body().len() < 4_000_000 {
                 let event = match r.body().as_str() {
                     "guide:catalogs" => Action::ImportProgress(ticket, "已获取攻略，正在读取技能、装备与其他目录…"),
                     "guide:plans" => Action::ImportProgress(ticket, "正在整理方案并校验数据…"),
+                    "guide:verify" => Action::Verification(ticket),
                     _ => Action::Import(ticket, r.body().clone()),
                 };
                 let _ = tx.send_event(event);
@@ -285,6 +313,7 @@ fn run() -> Result<()> {
         .map_err(|_| "请关闭其他 HongHUD 窗口后重试")?;
     let session = home.join("session");
     fs::create_dir_all(&session)?;
+    target_card::clear(&session);
     let old_status = session.join("status.json");
     if old_status.is_file() {
         fs::remove_file(old_status)?;
@@ -305,7 +334,7 @@ fn run() -> Result<()> {
         .with_inner_size(LogicalSize::new(1240., 790.))
         .with_min_inner_size(LogicalSize::new(380., 480.))
         .build(&events)?;
-    let remote_window = WindowBuilder::new().with_visible(false).build(&events)?;
+    let remote_window = WindowBuilder::new().with_visible(false).with_inner_size(LogicalSize::new(900.,680.)).build(&events)?;
     let tx = proxy.clone();
     let panel_html = panel_document();
     let panel = WebViewBuilder::new_with_web_context(&mut context)
@@ -314,7 +343,7 @@ fn run() -> Result<()> {
         .with_custom_protocol("hudart".into(), |_, request| panel_art::image(request.uri().path()))
         .with_html(&panel_html)
         .with_ipc_handler(move |r| {
-            if r.body().len() <= 4096 {
+            if r.body().len() <= 4096 || (r.body().starts_with("{\"targetCard\":") && r.body().len() <= target_card::ipc_limit()) {
                 let _ = tx.send_event(Action::Panel(r.body().clone()));
             }
         })
@@ -334,6 +363,7 @@ fn run() -> Result<()> {
     let mut current = Value::Null;
     let mut seq = 0u64;
     let mut pending = None::<Pending>;
+    let mut origin = None::<Source>;
     let mut offered = None::<(Value, bool)>;
     let mut removed: Vec<(String,Instant)> = Vec::new();
     let mut remote = None::<WebView>;
@@ -345,6 +375,11 @@ fn run() -> Result<()> {
         let _keep=(&window,&remote_window,&lock);
         *flow=ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(250));
         match event{
+            Event::WindowEvent{event:WindowEvent::CloseRequested,window_id,..} if window_id==remote_window.id()=>{
+                remote_window.set_visible(false);
+                pending=None; remote.take();
+                message(&panel,"已取消网站验证，当前构筑保持不变。",false);
+            }
             Event::WindowEvent{event:WindowEvent::CloseRequested,window_id,..} if window_id==window.id()=>{
                 engine.stop();
                 diagnostics.record(Level::Info, "desktop_exit", "Desktop closed");
@@ -369,8 +404,24 @@ fn run() -> Result<()> {
             }
             Event::UserEvent(Action::Panel(raw))=>{
                 let Ok(cmd)=serde_json::from_str::<Value>(&raw) else{return;};
+                if cmd.get("targetCard").is_some(){
+                    target_card::save(&engine,&current,&cmd);
+                    return;
+                }
                 if cmd.get("build_key").is_some() && cmd["build_key"]!=engine.key {return;}
                 let ready=cmd["ready"]==true;
+                if let Some(url) = cmd["guideSite"].as_str() {
+                    if GUIDE_SITES.contains(&url) && Command::new("explorer.exe").arg(url).spawn().is_err() {
+                        ui(&panel, "$('feedback').textContent='无法打开浏览器，请右键复制平台链接。'");
+                    }
+                    return;
+                }
+                if let Some(locale @ ("enUS" | "zhCN"))=cmd["gameLanguage"].as_str() {
+                    if atomic_bytes(&home.join("game-language.txt"),locale.as_bytes()).is_err(){
+                        message(&panel,"语言设置未能保存，本次选择仍有效。",false);
+                    }
+                    return;
+                }
                 if ready || cmd.get("boss").is_some() {
                     boss.command(&panel, &cmd);
                     if !ready { return; }
@@ -386,6 +437,8 @@ fn run() -> Result<()> {
                 }
                 if ready {
                     ui(&panel, panel_art::CATALOGS);
+                    let english=fs::read_to_string(home.join("game-language.txt")).is_ok_and(|s|s=="enUS");
+                    ui(&panel,&format!("loadLanguagePack('{}',{english})",STANDARD.encode(include_bytes!("../../../data/import-enUS.json.gz"))));
                     ui(&panel,&format!("diagnosticsSettings({})",diagnostics.panel_state(None)));
                     if engine.root.join("approved").is_file() && update::installation(&engine.root)!=engine.root {
                         let _=fs::write(engine.root.join("ready"),[]);
@@ -418,8 +471,14 @@ fn run() -> Result<()> {
                             ui(&panel,&format!("previewGuide({seq},{b},{i},false,true,{old},{j},true)"));
                             offered=Some((b,false));
                         }
-                        Some("source") if build_cache::valid_id(id) => {
-                            if Command::new("explorer.exe").arg(format!("https://www.d2core.com/d4/planner?bd={id}")).spawn().is_err(){
+                        Some("source" | "article") if build_cache::valid_id(id) => {
+                            let saved=if current["bd"]==id {
+                                Some((current.clone(),engine.saved_variant.unwrap_or(0)))
+                            }else{shelf::open(&home,id)};
+                            let link=saved.and_then(|(b,i)|if cmd["action"]=="article" {
+                                Source::article_url(&b["source"]["articleUrl"])
+                            }else{Source::saved(&b).ok().map(|s|s.link(&b,i))});
+                            if !link.is_some_and(|url|Command::new("explorer.exe").arg(url.as_str()).spawn().is_ok()){
                                 show_shelf(&panel,&home,Some("无法打开原攻略，请复制链接。"));
                             }
                         }
@@ -441,6 +500,12 @@ fn run() -> Result<()> {
                                 Ok(())=>{last_text.clear();show(&panel,&engine,&b,i,true);current=b;},
                                 Err(e)=>build_error(&mut diagnostics,&panel,e),
                             }
+                        }
+                        Some("move") if cmd["on"].is_boolean() && cmd["after"].is_boolean()
+                            && (cmd["anchor"].is_null() || cmd["anchor"].is_string()) => {
+                            let anchor=cmd["anchor"].as_str().map(|key|(key,cmd["after"]==true));
+                            let result=shelf::reposition(&home,id,cmd["on"]==true,anchor);
+                            show_shelf(&panel,&home,result.err().map(|_|"排序未保存，请检查攻略库或重试。"));
                         }
                         Some("star") if cmd["on"].is_boolean() => {
                             let result=shelf::star(&home,id,cmd["on"]==true);
@@ -477,37 +542,38 @@ fn run() -> Result<()> {
                         None=>ui(&panel,"feedback('没有可用的文本，请复制攻略链接或编号后重试。',false,true)"),
                     }
                 }else if cmd["cancel_import"]==true {
+                    remote_window.set_visible(false);
                     seq+=1;
                     pending=None;
                     offered=None;
                     remote.take();
                 }else if cmd["refresh"]==true || cmd["import"].is_string(){
-                    let (id,request)=if cmd["refresh"]==true {
-                        let Some(id)=current["bd"].as_str() else{return;};
-                        (id.to_owned(),Request::Refresh)
-                    }else{
-                        match parse_entry(cmd["import"].as_str().unwrap()){
-                            Ok((id,index))=>(id,Request::Link(index)),
-                            Err(e)=>{message(&panel,&e.to_string(),false);return;}
-                        }
+                    let refreshing=cmd["refresh"]==true;
+                    let mut site=match if refreshing { Source::saved(&current) } else { Source::parse(cmd["import"].as_str().unwrap()) } {
+                        Ok(src)=>src,
+                        Err(e)=>{message(&panel,&e.to_string(),false);return;}
                     };
+                    site.referring_page=Source::article_url(&cmd["articleUrl"]);
+                    let id=site.id.clone();
+                    let request=if refreshing {Request::Refresh}else{Request::Link(site.index)};
+                    remote_window.set_visible(false);
                     offered=None;
                     seq+=1; let ticket=seq;
                     remote.take();
                     pending=None;
-                    if cmd["online"]!=true {
-                        if let Request::Link(index)=&request {
+                    if cmd["online"]!=true && !refreshing && !site.article {
                             if let Some((b,saved))=shelf::open(&home,&id) {
-                                if index.is_none_or(|i|i<b["variants"].as_array().unwrap().len()){
+                                if let Ok(index)=site.resolve(&b) {
+                                  if Source::saved(&b).is_ok_and(|s|s.label==site.label) && index.is_none_or(|i|i<b["variants"].as_array().unwrap().len()){
                                     guide_import::preview(&panel,ticket,&b,index.or(Some(saved)),true,false);
                                     offered=Some((b,true));
                                     return;
+                                  }
                                 }
                             }
-                        }
                     }
-                    let view=planner_view(&mut context,&remote_window,proxy.clone(),ticket,&id);
-                    match view{Ok(view)=>{remote=Some(view);pending=Some(Pending{ticket,id,request,started:Instant::now()});message(&panel,"正在连接暗黑核，读取公开配装…",true);},
+                    let view=source_view(&mut context,&remote_window,proxy.clone(),ticket,&site);
+                    match view{Ok(view)=>{remote=Some(view);pending=Some(Pending{ticket,id,request,started:Instant::now()});message(&panel,&format!("正在连接 {}，读取公开构筑…",site.label),true);origin=Some(site);},
                         Err(e)=>{pending=None;build_error(&mut diagnostics,&panel,e);}}
                 }else if cmd["offer_ticket"].as_u64()==Some(seq){
                     if let Some((b,cached))=offered.as_ref(){
@@ -555,10 +621,10 @@ fn run() -> Result<()> {
                         }
                         Err(e)=>build_error(&mut diagnostics,&panel,e),
                     }
-                    ui(&panel,&format!("coreUpdated({}, {})",current["bd"],current.get("coreAffixes").cloned().unwrap_or(json!([]))));
+                    ui(&panel,&format!("coreUpdated({}, {});cacheTargetCards({})",current["bd"],current.get("coreAffixes").cloned().unwrap_or(json!([])),engine.revision));
                 }else if let Some(i)=cmd["variant"].as_u64(){
                     match engine.select(&current,i as usize,false){
-                        Ok(())=>{last_text.clear();ui(&panel,&format!("selected({i}); connecting();"));},
+                        Ok(())=>{last_text.clear();ui(&panel,&format!("selected({i}); connecting();cacheTargetCards({})",engine.revision));},
                         Err(e)=>{
                             diagnostics.record(Level::Error,"desktop_build_sync_failed",&e);
                             ui(&panel,&format!("stopped({})",json!(e.to_string())));
@@ -566,24 +632,49 @@ fn run() -> Result<()> {
                     }
                 }
             }
+            Event::UserEvent(Action::Verification(ticket))=>{
+                if pending.as_ref().is_some_and(|p|p.ticket==ticket){
+                    if let Some(site)=&origin{
+                        remote_window.set_title(&format!("网站验证 · {}",site.load.host_str().unwrap()));
+                        remote_window.set_visible(true);
+                        message(&panel,"请在网站窗口完成验证，验证后将继续读取。",true);
+                    }
+                }
+            }
             Event::UserEvent(Action::ImportProgress(ticket, text))=>{
                 if pending.as_ref().is_some_and(|p|p.ticket==ticket) {
+                    remote_window.set_visible(false);
                     message(&panel,text,true);
                 }
             }
             Event::UserEvent(Action::Import(ticket,raw))=>{
                 let Some(Pending{id,request,..})=Pending::response(&mut pending,ticket) else{return;};
+                let Some(site)=origin.take() else{return;};
+                remote_window.set_visible(false);
                 remote.take();
                 let result=(||->Result<()> {
-                    let b=build_cache::imported(&home,&id,&raw)?;
-                    let index=request.resolve(&b,&current,engine.saved_variant.unwrap_or(0))?;
+                    if site.article {
+                        let response:Value=serde_json::from_str(&raw)?;
+                        if let Some(e)=response["error"].as_str(){return Err(e.to_owned().into());}
+                        let links:Vec<_>=response["links"].as_array().ok_or("文章内没有构筑")?.iter()
+                            .filter_map(Value::as_str).filter(|s|s.starts_with("https://") && Source::parse(s).is_ok_and(|p|!p.article)).take(32).collect();
+                        if links.is_empty(){return Err("文章内没有可识别的构筑".into())}
+                        ui(&panel,&format!("articleLinks({},{})",json!(links),json!(site.page.as_str())));
+                        return Ok(());
+                    }
+                    let mut b=build_cache::imported(&home,&id,&raw)?;
+                    let saved=Source::saved(&b)?;
+                    if saved.label!=site.label || saved.page!=site.page {return Err("来源核对失败".into())}
+                    let index=site.resolve(&b)?.or(request.resolve(&b,&current,engine.saved_variant.unwrap_or(0))?);
                     let old=if current["bd"]==id {
                         Some((current.clone(),engine.saved_variant.unwrap_or(0)))
                     }else{shelf::open(&home,&id)};
+                    let article=site.referring_page.or_else(||old.as_ref().and_then(|(prev,_)|Source::article_url(&prev["source"]["articleUrl"])));
+                    if let Some(url)=article { b["source"]["articleUrl"]=json!(url.as_str()); }
                     if let Some((previous,j))=old {
-                        let same=shelf::same_content(&previous,&b);
+                        let same=shelf::same_content(&previous,&b) && previous["source"]["articleUrl"]==b["source"]["articleUrl"];
                         ui(&panel,&format!("updateBadge({},{})",json!(id),!same));
-                        if same && (matches!(request,Request::Refresh)||matches!(request,Request::Link(None))){
+                        if same && site.variant.is_none() && (matches!(request,Request::Refresh)||matches!(request,Request::Link(None))){
                             ui(&panel,"importDone('已检查，攻略内容没有变化')");
                             return Ok(());
                         }
@@ -613,7 +704,8 @@ fn run() -> Result<()> {
                     diagnostics.record(Level::Error,"desktop_variant_save_failed",&e);
                     message(&panel,"配装已生效，但未能保存到本机。请检查存储空间和写入权限。",false);
                 }
-                if pending.as_ref().is_some_and(|v|v.started.elapsed()>Duration::from_secs(50)){
+                if pending.as_ref().is_some_and(|v|v.started.elapsed()>Duration::from_secs(if remote_window.is_visible(){150}else{50})){
+                    remote_window.set_visible(false);
                     pending=None;remote.take();
                     diagnostics.record(Level::Warn,"desktop_import_timeout","Build import timed out");
                     message(&panel,"读取超时，请检查网络和配装公开状态后重试。",false);

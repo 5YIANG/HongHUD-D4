@@ -1,4 +1,8 @@
 mod boss_badge;
+mod native_item;
+mod target_card;
+#[cfg(test)]
+mod window_replay;
 use crate::desktop_session::BossBadge;
 use crate::affix::{AffixStyle, AffixView};
 use crate::feedback::{single_line, Feedback};
@@ -186,7 +190,12 @@ pub struct Direct2DOverlay {
     other_target: Option<(ID2D1RenderTarget, CachedBrushes)>,
     board_surface: Option<crate::paragon_surface::BoardSurface>,
     board_unavailable: bool,
+    retry_at: Option<std::time::Instant>,
+    failures: u8,
+    retry_card: bool,
+    dc_size: (i32, i32),
     board_target_active: bool,
+    card_plane: bool,
     cached_font_px: i32,
     cached_skill_font: Option<IDWriteTextFormat>,
     variant_names: Vec<String>,
@@ -197,6 +206,7 @@ pub struct Direct2DOverlay {
     pub(crate) hellwyrm: crate::hellwyrm::Layer,
     pub affix_style: AffixStyle,
     pub affix_details: bool,
+    target_card: target_card::Cache,
     always_show_details: bool,
     pub boss_notice: Option<BossBadge>,
     pub(crate) talisman_plan: Option<std::sync::Arc<crate::talisman::Plan>>,
@@ -614,11 +624,25 @@ impl Direct2DOverlay {
         Ok(brushes)
     }
 
+    fn composition_failed(&mut self, reason: &'static str) {
+        crate::telemetry::count(reason);
+        self.board_unavailable = true;
+        let delay = std::time::Duration::from_millis(500 << self.failures.min(4));
+        self.retry_at = Some(std::time::Instant::now() + delay);
+        self.failures = self.failures.saturating_add(1);
+    }
+
+    pub fn composition_retry_due(&self) -> bool {
+        self.visible && (self.retry_at.is_some_and(|t| std::time::Instant::now() >= t)
+            || (self.card_plane && self.board_surface.as_ref().is_some_and(|s| s.card_retry_due())))
+    }
+
     fn select_board_target(&mut self, want_board: bool, target: WindowTarget) {
         let resized = self.board_surface.as_ref().is_some_and(|s| s.bounds != target);
         if self.board_target_active && (!want_board || resized || self.board_unavailable) {
             self.set_window_active(false);
             let (rt, brushes) = self.other_target.as_mut().unwrap();
+            self.target_card.target_changed();
             std::mem::swap(&mut self.d2d_rt, rt);
             std::mem::swap(&mut self.brushes, brushes);
             self.board_target_active = false;
@@ -627,19 +651,24 @@ impl Direct2DOverlay {
             self.board_surface = None;
             self.other_target = None;
         }
-        if !want_board { self.board_unavailable = false; return; }
+        if !want_board { return; }
+        if self.retry_at.is_some_and(|t| std::time::Instant::now() >= t) {
+            self.board_unavailable = false;
+            self.retry_at = None;
+        }
         if self.board_target_active || self.board_unavailable { return; }
         if self.board_surface.is_none() {
             let created = unsafe {
                 crate::paragon_surface::BoardSurface::new(&self._d2d_factory, target)
                     .and_then(|(surface, rt)| Ok((surface, Self::brushes_for(&rt)?, rt)))
             };
-            let Ok((surface, brushes, rt)) = created else { self.board_unavailable = true; return };
+            let Ok((surface, brushes, rt)) = created else { self.composition_failed("composition_init_failed"); return };
             self.board_surface = Some(surface);
             self.other_target = Some((rt, brushes));
         }
         self.set_window_active(false);
         let (rt, brushes) = self.other_target.as_mut().unwrap();
+        self.target_card.target_changed();
         std::mem::swap(&mut self.d2d_rt, rt);
         std::mem::swap(&mut self.brushes, brushes);
         self.board_target_active = true;
@@ -723,8 +752,8 @@ impl Direct2DOverlay {
             let mem_dc = CreateCompatibleDC(screen_dc);
             let mut bmi = BITMAPINFO::default();
             bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            bmi.bmiHeader.biWidth = width;
-            bmi.bmiHeader.biHeight = -height;
+            bmi.bmiHeader.biWidth = 1;
+            bmi.bmiHeader.biHeight = -1;
             bmi.bmiHeader.biPlanes = 1;
             bmi.bmiHeader.biBitCount = 32;
             bmi.bmiHeader.biCompression = BI_RGB.0;
@@ -771,7 +800,12 @@ impl Direct2DOverlay {
                 other_target: None,
                 board_surface: None,
                 board_unavailable: false,
+                retry_at: None,
+                failures: 0,
+                retry_card: false,
+                dc_size: (1, 1),
                 board_target_active: false,
+                card_plane: false,
                 cached_font_px: 0,
                 cached_skill_font: None,
                 variant_names,
@@ -784,6 +818,7 @@ impl Direct2DOverlay {
                 hellwyrm: Default::default(),
                 affix_style: AffixStyle::default(),
                 affix_details: false,
+                target_card: target_card::Cache::default(),
                 always_show_details: false,
                 boss_notice: None,
                 talisman_plan: None,
@@ -896,7 +931,17 @@ impl Direct2DOverlay {
             let mut changed = false;
             let mut affix_help = false;
             let mut cycle = false;
-            while PeekMessageW(&mut msg, self.hwnd, 0, 0, PM_REMOVE).as_bool() {
+            // The DirectComposition HWND is a top-level sibling, not a child
+            // of the tray window. Filtering by self.hwnd starves its queue.
+            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
+                    return OverlayEvent::Quit;
+                }
+                if msg.hwnd != self.hwnd {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                    continue;
+                }
                 if msg.message == WM_INPUT && (self.listening_for_alt || self.listening_for_zoom) {
                     cycle ^= self.input_event(msg.lParam);
                 } else if msg.message == WM_HOTKEY {
@@ -1068,7 +1113,7 @@ impl Direct2DOverlay {
     }
 
     fn resize_surface(&mut self, width: i32, height: i32) -> windows::core::Result<()> {
-        if (self.width, self.height) == (width, height) {
+        if self.dc_size == (width, height) {
             return Ok(());
         }
         unsafe {
@@ -1085,14 +1130,21 @@ impl Direct2DOverlay {
             let _ = DeleteObject(self.bitmap);
             self.bitmap = bitmap;
             self.equipment_dc = EquipmentDc::default();
-            self.width = width;
-            self.height = height;
+            self.dc_size = (width, height);
         }
         Ok(())
     }
 
     pub fn composited_board(&self) -> bool {
-        self.board_target_active
+        self.board_target_active && !self.card_plane
+    }
+
+    pub(crate) fn card_gpu_active(&self) -> bool {
+        self.card_plane && self.board_target_active && !self.board_unavailable && self.window_shown
+    }
+
+    pub(crate) fn card_layer_active(&self) -> bool {
+        self.card_gpu_active() && self.board_surface.as_ref().is_some_and(|s| s.card_active())
     }
 
     // Offscreen replays own the destination and have no live foreground.
@@ -1113,24 +1165,28 @@ impl Direct2DOverlay {
         game_class: Option<CharacterClass>,
         mut authorize: impl FnMut() -> bool,
     ) -> bool {
-        if self
-            .resize_surface(target.width as i32, target.height as i32)
-            .is_err()
-        {
-            return false;
-        }
-        // Offscreen pixel tests inspect the DC. Live maps share the board's
-        // transparent GPU surface and automatic DC fallback on device loss.
-        let map_plane = self.hellwyrm.marks.visible() && target.hwnd != self.hwnd;
-        let board = paragon.and_then(|v| v.marks.first())
-            .is_some_and(|m| m.pitch >= target.height as f32 * 0.054);
-        self.select_board_target(self.visible && (board || map_plane), target);
-        if self.draw(build, m, target, frame, paragon, warplan, expertise, affixes, feedback, game_class, &mut authorize) {
-            return true;
-        }
-        if self.board_target_active && self.board_unavailable {
-            self.select_board_target(true, target);
-            return self.draw(build, m, target, frame, paragon, warplan, expertise, affixes, feedback, game_class, &mut authorize);
+        self.width = target.width as i32;
+        self.height = target.height as i32;
+        // Self-targeted pixel replays and explicit A benchmarks need the DC.
+        let live = self.visible && target.hwnd != self.hwnd && crate::card_mode() != crate::CardMode::Layered;
+        self.card_plane = live && self.affix_details && affixes[0].is_some();
+        self.select_board_target(live, target);
+        // At most one redraw without the card visual, then one DC submission.
+        for pass in 0..3 {
+            if self.board_target_active {
+                self.board_surface.as_ref().unwrap().begin_frame();
+            } else if self.resize_surface(self.width, self.height).is_err() {
+                return false;
+            }
+            self.retry_card = false;
+            if self.draw(build, m, target, frame, paragon, warplan, expertise, affixes, feedback, game_class, &mut authorize) {
+                return true;
+            }
+            if self.board_target_active && self.board_unavailable {
+                self.select_board_target(false, target);
+            } else if !self.retry_card || pass != 0 {
+                return false;
+            }
         }
         false
     }
@@ -1398,6 +1454,11 @@ impl Direct2DOverlay {
 
 
             let worms = &self.hellwyrm.marks;
+            // External builds use an opaque cache key. Keep it out of the HUD.
+            let guide = match build.source.as_ref().and_then(|s| s.channel.as_deref()) {
+                Some(site @ ("Maxroll" | "D4Builds" | "Mobalytics" | "InfinityBuilds")) => site,
+                _ => build.bd.as_str(),
+            };
             let status = if self.visible && worms.visible() {
                 self.draw_hellwyrms(worms);
                 let map = if worms.mini { "小地图" } else { "大地图" };
@@ -1409,24 +1470,24 @@ impl Direct2DOverlay {
             } else if let Some(class) = game_class.filter(|class| class.id() != build.class_name) {
                 format!("游戏角色是{}，当前配装适用于{}", class_label(class.id()), build.class_label())
             } else if let Some(view) = feedback.shards {
-                format!("{}  |  {} · {}", view.summary(build, self.variant_idx), build.bd, variant.name)
+                format!("{}  |  {} · {}", view.summary(build, self.variant_idx), guide, variant.name)
             } else if let Some(view) = expertise {
-                format!("{}  |  {} · {}", view.summary(), build.bd, variant.name)
+                format!("{}  |  {} · {}", view.summary(), guide, variant.name)
             } else if let Some(view) = warplan {
-                format!("{}  |  {} · {}", view.summary(build), build.bd, variant.name)
+                format!("{}  |  {} · {}", view.summary(build), guide, variant.name)
             } else if let Some(view) = paragon {
                 let count = view.visible_marks(self.width, self.height).count();
                 let mut line = if view.needs_class_confirmation {
                     format!(
                         "{} · {} | 查看游戏资源球或打开装备栏确认职业",
-                        build.bd, variant.name
+                        guide, variant.name
                     )
                 } else if let Some(instruction) = &view.instruction {
-                    format!("{} · {} | {instruction}", build.bd, variant.name)
+                    format!("{} · {} | {instruction}", guide, variant.name)
                 } else if count == 0 {
-                    format!("{} · {} | 巅峰盘定位中 · 缩小视野，露出盘边或接门", build.bd, variant.name)
+                    format!("{} · {} | 巅峰盘定位中 · 缩小视野，露出盘边或接门", guide, variant.name)
                 } else {
-                    format!("{} · {} | {} · {} 个标记", build.bd, variant.name, view.boards.join(" / "), count)
+                    format!("{} · {} | {} · {} 个标记", guide, variant.name, view.boards.join(" / "), count)
                 };
                 if let Some(label) = captions.summary {
                     line.push_str(" | ");
@@ -1434,18 +1495,18 @@ impl Direct2DOverlay {
                 }
                 line
             } else if let Some(view) = feedback.arsenal {
-                format!("{}  |  {} · {}", view.summary, build.bd, variant.name)
+                format!("{}  |  {} · {}", view.summary, guide, variant.name)
             } else if let Some(summary) = feedback.assignment.and_then(|v| v.summary(variant)) {
-                format!("{summary}  |  {} · {}", build.bd, variant.name)
+                format!("{summary}  |  {} · {}", guide, variant.name)
             } else if let Some((view, plan)) = feedback.talisman.zip(self.talisman_plan.as_ref()) {
                 let cards = affixes.map(|v| v.and_then(|card| card.talisman_summary.as_deref()));
                 let status = plan.card_summary(view, cards, feedback.cards, feedback.issue);
-                format!("{status}  |  {} · {}", build.bd, variant.name)
+                format!("{status}  |  {} · {}", guide, variant.name)
             } else if self.detail_panel.is_some() && affix_view.is_some_and(|v| v.rune_summary.is_some()) {
                 // A loose item is a single atomic group. Only suppress its
                 // duplicate summary if the whole panel actually fits.
                 let label = if self.always_show_details { "自动对照" } else { "F8 收起" };
-                format!("{label}  |  {} · {}", build.bd, variant.name)
+                format!("{label}  |  {} · {}", guide, variant.name)
             } else if !feedback.empty() {
                 let switch = affix_view.filter(|v| v.choices.len() > 1)
                     .map(|v| format!("{} · Alt 切换  |  ", single_line(&v.slot, 135)))
@@ -1456,22 +1517,22 @@ impl Direct2DOverlay {
                     // Keep the count ahead of the bounded status text. A
                     // visible panel has its own single omission notice.
                     let label = if self.always_show_details { "对照" } else { "F8" };
-                    format!("{label} 未展示 {hidden_details} 条  |  {switch}{summary}  |  {} · {}", build.bd, variant.name)
+                    format!("{label} 未展示 {hidden_details} 条  |  {switch}{summary}  |  {} · {}", guide, variant.name)
                 } else {
                     let key = if self.always_show_details { "" }
                         else if self.affix_details { " · F8 收起" }
                         else if affixes[0].is_some() { " · F8 对照" } else { "" };
-                    format!("{switch}{summary}{key}  |  {} · {}", build.bd, variant.name)
+                    format!("{switch}{summary}{key}  |  {} · {}", guide, variant.name)
                 }
             } else if m.locked {
                 let hint = build.class_hint(self.variant_idx, game_class.map(|class| class.id()));
                 if let Some(summary) = skill_summary {
                     let extra = hint.map(|h| format!(" · 攻略目标 {h}")).unwrap_or_default();
-                    format!("{} · {} | {summary}{extra} · F9 显隐", build.bd, variant.name)
+                    format!("{} · {} | {summary}{extra} · F9 显隐", guide, variant.name)
                 } else if let Some(hint) = hint {
-                    format!("{} · {} | 技能树已定位 · 攻略目标 {hint} · F9 显隐", build.bd, variant.name)
+                    format!("{} · {} | 技能树已定位 · 攻略目标 {hint} · F9 显隐", guide, variant.name)
                 } else {
-                    format!("{} · {} | 技能树已定位 · 显示攻略目标点数 · F9 显隐", build.bd, variant.name)
+                    format!("{} · {} | 技能树已定位 · 显示攻略目标点数 · F9 显隐", guide, variant.name)
                 }
             } else if let Some(class) = game_class {
                 format!(
@@ -1570,14 +1631,25 @@ impl Direct2DOverlay {
             }
             if self.d2d_rt.EndDraw(None, None).is_err() {
                 self.equipment_dc = EquipmentDc::default();
-                self.board_unavailable = self.board_target_active;
+                if self.board_target_active { self.composition_failed("composition_end_draw_failed"); }
                 return false;
             }
             if !authorize() {
                 return false;
             }
             if self.board_target_active {
-                if !self.board_surface.as_ref().unwrap().present() { self.board_unavailable = true; return false; }
+                use crate::paragon_surface::PresentError;
+                match self.board_surface.as_ref().unwrap().present() {
+                    Ok(()) => {
+                        if self.failures > 0 { crate::telemetry::count("composition_recovered"); }
+                        self.failures = 0;
+                    }
+                    Err(PresentError::CardLayer) => { self.retry_card = true; return false; }
+                    Err(PresentError::Main) => {
+                        self.composition_failed("composition_present_failed");
+                        return false;
+                    }
+                }
                 self.set_window_active(true);
                 return true;
             }
@@ -1770,6 +1842,13 @@ impl Direct2DOverlay {
         &self, view: &AffixView, equipped: Option<&AffixView>, feedback: Feedback,
         build: &BuildData, variant: &crate::build_data::BuildVariant,
     ) -> Result<crate::matcher::RectI, usize> {
+        if let Some(rect) = self.draw_target_card(view, feedback, variant) {
+            return Ok(rect);
+        }
+        // Avoid flashing a differently sized text panel on a cold native load.
+        if self.loading_first_card(view) {
+            return Err(0);
+        }
         let loose = view.rune_summary.as_ref().map(|_| view.slot.as_str());
         let paired = equipped.is_some() || feedback.bounds[1].is_some();
         let has_stats = !view.stats.is_empty() || equipped.is_some_and(|other| !other.stats.is_empty());

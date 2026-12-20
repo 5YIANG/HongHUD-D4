@@ -1,19 +1,12 @@
 //! Embedded, read-only artwork. No remote fallback or file-system paths from the page.
-use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
+use std::borrow::Cow;
+#[cfg(test)]
+use crate::panel_assets::{DATA,INDEX};
 use wry::http::Response;
-
-const DATA: &[u8] = include_bytes!("../../../data/panel.pack");
-type Index = HashMap<String, (usize, usize, String)>;
-static INDEX: LazyLock<Index> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../data/panel-index.json")).expect("panel artwork index")
-});
 
 pub fn image(path: &str) -> Response<Cow<'static, [u8]>> {
     let key = path.strip_prefix('/').unwrap_or_default();
-    let bytes = INDEX
-        .get(key)
-        .and_then(|(start, len, _)| DATA.get(*start..start.checked_add(*len)?));
-    let Some(bytes) = bytes else {
+    let Some(bytes) = crate::panel_assets::get(key) else {
         return Response::builder()
             .status(404)
             .body(Cow::Borrowed(&[][..]))

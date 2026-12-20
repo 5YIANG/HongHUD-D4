@@ -128,7 +128,7 @@ impl Request {
             Self::Link(Some(index)) if *index >= variants.len() => Err(format!(
                 "此配装只有 {} 套方案，链接中的第 {} 套不存在。",
                 variants.len(),
-                index + 1
+                index.saturating_add(1)
             )
             .into()),
             Self::Link(Some(index)) => Ok(Some(*index)),

@@ -1,5 +1,322 @@
 use super::*;
 
+#[test]
+fn platform_links_match_external_browser_allowlist() {
+    let sites = include_str!("../web/panel.html").split_once("id=\"guide-sites\"").unwrap().1
+        .split_once("</nav>").unwrap().0;
+    assert_eq!(sites.matches("href=").count(), GUIDE_SITES.len());
+    for url in GUIDE_SITES {
+        assert!(sites.contains(&format!("href=\"{url}\"")));
+    }
+}
+
+#[test]
+#[ignore = "public sites, WebView2 and D4_LIVE_LINKS (one HTTPS link per line)"]
+fn live_platform_imports() -> Result<()> {
+    use tao::platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows};
+    let home = TestHome::new();
+    let mut events = EventLoopBuilder::<Action>::with_user_event().with_any_thread(true).build();
+    let window = WindowBuilder::new().with_visible(false).build(&events)?;
+    let mut context = WebContext::new(Some(home.0.join("webview")));
+    let links = std::env::var("D4_LIVE_LINKS")?;
+    let interactive=std::env::var_os("D4_LIVE_VERIFY").is_some();
+    assert!(!links.trim().is_empty());
+    let mut failures=Vec::new();
+    let mut pending=links.lines().map(Source::parse).collect::<Result<std::collections::VecDeque<_>>>()?;
+    let mut ticket=0u64;
+    while let Some(site)=pending.pop_front() {
+        ticket+=1;
+        println!("Reading {}",site.page);
+        let _view=source_view(&mut context,&window,events.create_proxy(),ticket,&site)?;
+        let deadline=Instant::now()+Duration::from_secs(if interactive {150}else{50});
+        let mut ipc=None;
+        events.run_return(|event,_,flow| {
+            match event {
+                Event::UserEvent(Action::Import(t,raw)) if t==ticket=>ipc=Some(raw),
+                Event::UserEvent(Action::Verification(t)) if t==ticket=>{
+                    println!("{} verification requested",site.label);
+                    if interactive {
+                        window.set_title(&format!("HongHUD · 网站验证 · {}",site.label));
+                        window.set_visible(true);
+                    }
+                },
+                Event::WindowEvent{event:WindowEvent::CloseRequested,..}=>ipc=Some(json!({"error":"verification cancelled"}).to_string()),
+                _=>()
+            }
+            *flow=if ipc.is_some() || Instant::now()>=deadline {ControlFlow::Exit}else{ControlFlow::WaitUntil(deadline)};
+        });
+        window.set_visible(false);
+        let result=(||->Result<()>{
+            let raw=ipc.ok_or("WebView timeout")?;
+            if site.article {
+                let response:Value=serde_json::from_str(&raw)?;
+                let links=response["links"].as_array().ok_or_else(||format!("article: {}",response["error"]))?;
+                assert!((1..=32).contains(&links.len()));
+                for link in links {
+                    let mut source=Source::parse(link.as_str().ok_or("invalid link")?)?;
+                    assert!(!source.article);
+                    source.referring_page=Some(site.page.clone());
+                    pending.push_back(source);
+                }
+                println!("{} article: {}",site.label,response["links"]);
+                return Ok(());
+            }
+            let mut b=build_cache::imported(&home.0,&site.id,&raw)?;
+            if let Some(article)=&site.referring_page {
+                b["source"]["articleUrl"]=json!(article.as_str());
+            }
+            if let Some(folder)=std::env::var_os("D4_LIVE_EXPORT") {
+                fs::write(PathBuf::from(folder).join(format!("{}.json",site.id)),serde_json::to_vec(&b)?)?;
+            }
+            let cached=Source::saved(&b)?;
+            assert_eq!(cached.id,site.id);
+            let i=site.resolve(&b)?.unwrap_or(0);
+            let v=&b["variants"][i];
+            println!("{}: {} variants, {} points, {} items, {} boards, issues: {}",
+                site.label,b["variants"].as_array().unwrap().len(),v["totalPoints"],
+                v["source"]["gear"].as_object().map_or(0,|g|g.len()),v["paragon"].as_array().map_or(0,|p|p.len()),b["source"]["issues"]);
+            // Require each supplied module, independently of the guide slug.
+            let raw=&v["source"]["raw"];
+            let populated=|x:&Value| x.as_array().is_some_and(|a|a.iter().any(|e|!e.is_null()))
+                || x.as_object().is_some_and(|m|!m.is_empty());
+            let (skills,gear,boards)=match site.label {
+                "Mobalytics" => {
+                    let slots=raw["genericBuilder"]["slots"].as_array().map(Vec::as_slice).unwrap_or_default();
+                    let has=|types:&[&str]| slots.iter().any(|s|
+                        s["gameEntity"]["type"].as_str().is_some_and(|t|types.contains(&t)));
+                    if has(&["seals","charms"]) && !populated(&v["source"]["charms"]) {
+                        return Err("Missing seasonal equipment".into());
+                    }
+                    (populated(&raw["skillTree"]["skills"]),has(&["uniqueItems","aspects"]),populated(&raw["paragon"]["nodes"]))
+                }
+                "InfinityBuilds" => (populated(&raw["skills"]["skills"]),populated(&raw["gear"]),populated(&raw["paragon"]["activeNodes"])),
+                _ => (true,true,true),
+            };
+            if (skills && v["totalPoints"].as_u64().unwrap_or(0)==0) ||
+                (gear && !populated(&v["source"]["gear"])) || (boards && !populated(&v["paragon"]))
+                {return Err("Missing core modules".into());}
+            build_cache::remember(&home.0,&b,i)?;
+            let (saved,index)=shelf::open(&home.0,&site.id).ok_or("cache read failed")?;
+            assert_eq!(index,i);
+            assert_eq!(saved["source"]["articleUrl"],b["source"]["articleUrl"]);
+            assert_eq!(Source::saved(&saved)?.link(&saved,i),site.link(&b,i));
+            Ok(())
+        })();
+        if let Err(e)=result {failures.push(format!("{} {e}",site.page));}
+    }
+    assert!(failures.is_empty(),"{failures:?}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "five public captures in D4_PLATFORM_REPLAY and WebView2"]
+fn platform_panels_offline() -> Result<()> {
+    use tao::platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows};
+    let home = TestHome::new();
+    let dir = PathBuf::from(std::env::var_os("D4_PLATFORM_REPLAY").ok_or("missing captures")?);
+    let mut samples = Vec::new();
+    let batch = std::env::var_os("D4_S16_REPLAY").is_some();
+    let mut expected = 0;
+    for file in fs::read_dir(dir)? {
+        let path = file?.path();
+        if path.extension().is_none_or(|s| s != "json") { continue; }
+        let b: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let site = Source::saved(&b)?;
+        if batch { assert_eq!(b["source"]["season"], 16, "{}", path.display()); }
+        let b = build_cache::imported(&home.0, &site.id, &json!({"build":b}).to_string())?;
+        println!("{} checks {}",site.label,b["source"]["issues"]);
+        expected += b["variants"].as_array().unwrap().iter().filter(|v| v["totalPoints"].as_u64().unwrap_or(0)>0).count();
+        if !batch && site.label!="暗黑核" {
+            let parsed: build_data::BuildData=serde_json::from_value(b.clone())?;
+            for index in 0..parsed.variants.len() {
+                let plan=parsed.mercenary_plan(index).expect("mercenary not projected");
+                assert!(!plan.incomplete,"{} variant {} mercenary",site.label,index);
+                assert!(plan.support.is_some_and(|s|s.opportunity.is_some()));
+                if site.label=="Mobalytics" {
+                    assert!(!parsed.class_plan(index).unwrap().incomplete);
+                }
+            }
+        }
+        build_cache::remember(&home.0, &b, 0)?;
+        let (cached, _) = shelf::open(&home.0, &site.id).ok_or("missing cache")?;
+        let (hints, plans) = build_cache::panel_guides(&cached);
+        samples.push(json!([cached,hints,plans]));
+    }
+    if batch { assert!(samples.len()>=5 && expected>0); } else { assert_eq!(samples.len(),5); assert_eq!(expected,19); }
+    let mut events = EventLoopBuilder::<Action>::with_user_event().with_any_thread(true).build();
+    let window = WindowBuilder::new().with_visible(false).build(&events)?;
+    let mut context = WebContext::new(Some(home.0.join("webview")));
+    let tx = events.create_proxy();
+    let panel = WebViewBuilder::new_with_web_context(&mut context)
+        .with_custom_protocol("hudart".into(), |_, request| panel_art::image(request.uri().path()))
+        .with_html(panel_document())
+        .with_ipc_handler(move |r| { let _ = tx.send_event(Action::Panel(r.body().clone())); })
+        .build(&window)?;
+    let deadline = Instant::now()+Duration::from_secs(45+expected as u64);
+    // Export the smith fixture's target through the real WebView IPC and session writer.
+    let export = std::env::var_os("D4_TARGET_CARD_REPLAY").map(PathBuf::from);
+    let mut engine = home.engine();
+    let mut fixture = Value::Null;
+    if export.is_some() {
+        fixture = samples.iter().find(|s|s[0]["bd"]=="25BM").unwrap()[0].clone();
+        let mut v = fixture["variants"][4].take();
+        let chest = v["gearAffixes"].as_array().unwrap().iter().find(|t|t["slot"]=="胸甲").unwrap().clone();
+        v["gearAffixes"] = json!([chest]);
+        fixture["variants"] = json!([v]);
+        engine.publish(&fixture,0,true)?;
+        engine.saved_variant = Some(0);
+    }
+    let mut result = None;
+    events.run_return(|event, _, flow| {
+        if let Event::UserEvent(Action::Panel(raw)) = event {
+            if raw.contains("\"ready\"") {
+                ui(&panel, panel_art::CATALOGS);
+                ui(&panel, &format!("window.multiSeasonSample={batch};window.smithFixture={fixture}"));
+                let pack = STANDARD.encode(include_bytes!("../../../data/import-enUS.json.gz"));
+                ui(&panel, &format!("window.samples={};window.language=loadLanguagePack('{pack}',true)",json!(samples)));
+                ui(&panel,r#"(async()=>{
+                    let count=0,where='';
+                    const rendered=new Set();
+                    try {
+                        await window.language;
+                        if(!gameText)throw Error('English unavailable');
+                        for(const [b,hints,plans] of window.samples)for(const [i,v] of b.variants.entries()){
+                            where=b.bd+'/'+i;
+                            if(!v.totalPoints){
+                                if(Object.keys(v.source?.warplan||{}).length){
+                                    show(b,i,1,true,null,hints,plans);
+                                    browse('warplan');
+                                    if(!document.querySelector('.slot.has-plan'))throw Error('war plan only');
+                                }
+                                continue;
+                            }
+                            show(b,i,1,true,null,hints,plans);
+                            browse('gear');
+                            const item=v.gearAffixes?.find(t=>t.labels?.length);
+                            if(item&&!rendered.has(b.bd)){
+                                const card=await targetPreview(item,b,v);
+                                if(!card.grade || !card.rows.some(r=>r.kind==='title') ||
+                                    !card.rows.some(r=>r.label) || card.rows.some(r=>r.label&&!item.labels.includes(r.label)))
+                                    throw Error('target card');
+                                rendered.add(b.bd);
+                            }
+                            const rows=document.querySelectorAll('.piece');
+                            if(rows.length!==Object.keys(v.source.gear).length)throw Error('slots '+rows.length);
+                            if(!rows.length && talismanModel(v,b) && ($('talisman').hidden ||
+                                $('reader').dataset.mode!=='overview' || $('slots').parentElement.hidden))
+                                throw Error('missing standalone talisman');
+                            for(const r of rows)r.querySelector('button').click();
+                            browse('skills');
+                            if(!document.querySelector('.talent.chosen'))throw Error('skill');
+                            browse('boards');
+                            const gates=document.querySelectorAll('.gate-link').length;
+                            if(window.multiSeasonSample && v.paragon.length && !v.paragonTopologyComplete){
+                                const partial=v.paragonPartial && $('context-hint').textContent.includes('未配置');
+                                if(gates || document.querySelectorAll('#slots .slot').length!==v.paragon.length ||
+                                    (!partial && !b.source.issues.some(s=>s.includes('巅峰盘')&&s.includes('连接'))))
+                                    throw Error('unconfirmed board fallback');
+                            }else if(gates!==(window.multiSeasonSample?Math.max(0,v.paragon.length-1)+
+                                v.paragon.reduce((n,p)=>n+Math.max(0,(p.connections?.length||0)-1),0):4))throw Error('gates');
+                            browse('merc');
+                            browse('warplan');
+                            count++;
+                        }
+                        if(rendered.size<5)throw Error('Missing target previews '+rendered.size);
+                        if(window.multiSeasonSample) {
+                            const [sample]=window.samples.find(([b])=>b.variants.some(v=>
+                                v.paragonTopologyComplete && v.paragon.length>=2 && v.gearAffixes.length>=2));
+                            const original=sample.variants.find(v=>v.paragonTopologyComplete &&
+                                v.paragon.length>=2 && v.gearAffixes.length>=2);
+                            const variants=[2,1,0].map(n=>({...original,source:{gear:{},paragon:{}},
+                                gearAffixes:original.gearAffixes.slice(0,n),paragon:original.paragon.slice(0,n),
+                                paragonTopologyComplete:n>0}));
+                            show({...sample,variants},0,1,true,null);
+                            for(const i of [0,1,2,0]){
+                                selected(i);
+                                browse('gear');
+                                if(document.querySelectorAll('.piece').length!==2-i)throw Error('partial gear');
+                                browse('boards');
+                                if(document.querySelectorAll('.board-plate').length!==2-i ||
+                                    document.querySelectorAll('.gate-link').length!==(i===0?1:0) ||
+                                    (i===2 && ($('empty').hidden || !$('empty').textContent.includes('未配置'))))
+                                    throw Error('partial boards');
+                            }
+                        }
+                        if(window.smithFixture){
+                            gameText=null;
+                            show(window.smithFixture,0,1,true,null);
+                            await cacheTargetCards(1);
+                        }
+                        send({count});
+                    }catch(e){send({error:where+String(e)+e.stack})}
+                })()"#);
+            } else if raw.starts_with("{\"targetCard\":") {
+                assert!(raw.len() <= target_card::ipc_limit());
+                target_card::save(&engine,&fixture,&serde_json::from_str(&raw).unwrap());
+            } else if raw.contains("\"count\"") || raw.contains("\"error\"") {
+                result = Some(raw);
+            }
+        }
+        *flow = if result.is_some() || Instant::now() >= deadline {
+            ControlFlow::Exit
+        } else { ControlFlow::WaitUntil(deadline) };
+    });
+    println!("{} builds, {expected} skill variants, result {result:?}",samples.len());
+    assert_eq!(result, Some(json!({"count":expected}).to_string()));
+    if let Some(dir) = export {
+        fs::copy(engine.session.join("target-0.card"),dir.join("target-0.card"))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a saved local selection and WebView2"]
+fn export_benchmark_cards() -> Result<()> {
+    use tao::platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows};
+    let home = TestHome::new();
+    let mut engine = home.engine();
+    let dir = PathBuf::from(std::env::var("D4_CARD_EXPORT")?);
+    let snapshot: Value = serde_json::from_slice(&fs::read(dir.join("selection.json"))?)?;
+    let b = &snapshot["build"];
+    let i = snapshot["variant"].as_u64().unwrap() as usize;
+    let expected = b["variants"][i]["gearAffixes"].as_array().unwrap().len();
+    assert!(expected > 0);
+    engine.revision = snapshot["revision"].as_u64().unwrap();
+    engine.saved_variant = Some(i);
+    let mut events = EventLoopBuilder::<Action>::with_user_event().with_any_thread(true).build();
+    let window = WindowBuilder::new().with_visible(false).build(&events)?;
+    let mut context = WebContext::new(Some(home.0.join("webview")));
+    let tx = events.create_proxy();
+    let panel = WebViewBuilder::new_with_web_context(&mut context)
+        .with_custom_protocol("hudart".into(), |_, request| panel_art::image(request.uri().path()))
+        .with_html(panel_document())
+        .with_ipc_handler(move |r| { let _ = tx.send_event(Action::Panel(r.body().clone())); })
+        .build(&window)?;
+    let deadline = Instant::now()+Duration::from_secs(80);
+    let mut count = 0;
+    events.run_return(|event, _, flow| {
+        if let Event::UserEvent(Action::Panel(raw)) = event {
+            if raw.contains("\"ready\"") {
+                ui(&panel, panel_art::CATALOGS);
+                ui(&panel, &format!("show({b},{i},1,true,null);cacheTargetCards({})",engine.revision));
+            } else if raw.starts_with("{\"targetCard\":") {
+                assert!(raw.len() <= target_card::ipc_limit());
+                target_card::save(&engine,b,&serde_json::from_str(&raw).unwrap());
+                count+=1;
+            }
+        }
+        *flow = if count==expected || Instant::now()>=deadline {
+            ControlFlow::Exit
+        } else { ControlFlow::WaitUntil(deadline) };
+    });
+    assert_eq!(count,expected);
+    for index in 0..expected {
+        let file = format!("target-{index}.card");
+        fs::copy(engine.session.join(&file),dir.join(&file))?;
+    }
+    Ok(())
+}
+
 struct TestHome(PathBuf);
 
 impl TestHome {
@@ -64,6 +381,78 @@ fn sample() -> Value {
             {"name":"同名","nodes":[],"totalPoints":0,"source":{"number":2,"skill":{"102":1}}}
         ]
     })
+}
+
+#[test]
+fn shelf_migrates_legacy_stars_before_the_first_selection_write() {
+    let home = TestHome::new();
+    let h = &home.0;
+    let mut b = sample();
+    for id in ["AA","BB","CC"] {
+        b["bd"] = json!(id);
+        build_cache::remember(h,&b,0).unwrap();
+    }
+    let dir = h.join("guides");
+    fs::remove_file(dir.join("order.json")).unwrap();
+    fs::write(dir.join("4242.star"), []).unwrap();
+    let first = fs::File::options().write(true).open(dir.join("4141.guide")).unwrap();
+    first.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(60)).unwrap();
+    drop(first);
+    b["bd"] = json!("AA");
+    build_cache::remember(h,&b,1).unwrap();
+    let cards = shelf::list(h).unwrap();
+    assert_eq!(cards.iter().map(|c| c["id"].as_str().unwrap()).collect::<Vec<_>>(), ["BB","CC","AA"]);
+    assert_eq!(cards[0]["starred"], true);
+    shelf::star(h,"BB",false).unwrap();
+    assert_eq!(shelf::list(h).unwrap()[0]["starred"], false);
+}
+
+#[test]
+fn shelf_manual_order_survives_selection_updates_undo_and_restart() {
+    fn sequence(h: &Path) -> Vec<String> {
+        shelf::list(h).unwrap().iter().map(|c| {
+            format!("{}{}", if c["starred"] == true { "*" } else { "" }, c["id"].as_str().unwrap())
+        }).collect()
+    }
+    if let Some(dir) = std::env::var_os("HONGHUD_TEST_SHELF_REOPEN") {
+        let h = Path::new(&dir);
+        assert!(build_cache::startup(h).is_some());
+        assert_eq!(sequence(h), ["*CC", "*AA", "DD", "BB"]);
+        return;
+    }
+    let home = TestHome::new();
+    let h = &home.0;
+    let mut b = sample();
+    for id in ["AA","BB","CC"] {
+        b["bd"] = json!(id);
+        build_cache::remember(h,&b,0).unwrap();
+    }
+    assert_eq!(sequence(h), ["CC","BB","AA"]);
+    shelf::reposition(h,"AA",false,Some(("CC",false))).unwrap();
+    assert_eq!(sequence(h), ["AA","CC","BB"]);
+    shelf::star(h,"AA",true).unwrap();
+    shelf::star(h,"BB",true).unwrap();
+    assert_eq!(sequence(h), ["*AA","*BB","CC"]);
+    shelf::reposition(h,"CC",true,Some(("BB",true))).unwrap();
+    shelf::reposition(h,"CC",true,Some(("AA",false))).unwrap();
+    shelf::reposition(h,"BB",false,None).unwrap();
+    b["bd"] = json!("DD");
+    build_cache::remember(h,&b,0).unwrap();
+    shelf::reposition(h,"AA",false,Some(("DD",true))).unwrap();
+    assert_eq!(sequence(h), ["*CC","DD","AA","BB"]);
+    shelf::star(h,"AA",true).unwrap();
+    shelf::forget(h,"CC").unwrap();
+    shelf::undo(h,"CC").unwrap();
+    assert!(shelf::reposition(h,"AA",true,Some(("BB",false))).is_err());
+    b["bd"] = json!("BB");
+    b["title"] = json!("新标题");
+    build_cache::remember(h,&b,1).unwrap();
+    assert_eq!(sequence(h), ["*CC","*AA","DD","BB"]);
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "selection_tests::shelf_manual_order_survives_selection_updates_undo_and_restart"])
+        .env("HONGHUD_TEST_SHELF_REOPEN",h).output().unwrap();
+    let log = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success() && log.contains("1 passed"), "{log}");
 }
 
 #[test]

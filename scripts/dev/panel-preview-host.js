@@ -142,7 +142,15 @@
       else if(cmd.action==="open")load(entry.build,entry.variant);
       else {
         if(cmd.action==="note")entry.note=cmd.text;
-        if(cmd.action==="star")entry.starred=cmd.on;
+        if(cmd.action==="star" || cmd.action==="move"){
+          const rows=[...library].filter(([key])=>key!==cmd.guide);
+          const i=cmd.anchor?rows.findIndex(([key])=>key===cmd.anchor)+Number(cmd.after):
+            rows.filter(([,item])=>item.starred).length;
+          entry.starred=cmd.on;
+          rows.splice(i,0,[cmd.guide,entry]);
+          library.clear();
+          for(const [key,item] of rows)library.set(key,item);
+        }
         if(cmd.action==="forget" && cmd.guide!==build.bd){
           entry.removed=true;
           removedGuide(cmd.guide);
