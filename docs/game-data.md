@@ -16,10 +16,12 @@
 | 游戏记录 | 本次保留的内容 | 读取规则 |
 | --- | --- | --- |
 | ItemType，组 98 | 31 种物品类型的 SNO 和 `arBodySlots` | 数组列出允许的位置。戒指的值为 `[20, 19]`，无法据此判断具体佩戴在哪一格 |
-| Item，组 73 | 380 个物品的 SNO 和 `snoItemType` | 以已核对的物品定义细分类型。例如 `1HFocus_Unique_Sorc_100` 指向 `FocusBookOffHand` |
+| Item，组 73 | 381 个物品的 SNO 和 `snoItemType` | 以已核对的物品定义细分类型。例如 `1HFocus_Unique_Sorc_100` 指向 `FocusBookOffHand` |
 | Affix，组 104 | 1,414 个名称与 SNO 的对应关系 | 暗黑核威能键去掉来源前缀 `Affix_` 后核对。普通词缀保留重复项和未知位置 |
 
 顶层分组和 `sno` 是本地索引格式。Rust 的 `Item` 汇集攻略实例中已知的引用。主威能、嬗变威能及普通词缀分别保留，`sno_transfigured_affix` 是应用为区分来源用途设置的字段。平台给通用装备的数字键可能只是位置，不能填入 `snoItem`。平台位置、原始词缀值及配方仍可从原始方案读取。
+
+InfinityBuilds 的「破碎的誓言」保留 `2HPolearm_Unique_Generic_001`（2059813）。在 74542 中它和 `S14_2HPolearm_Unique_Generic_001`（2646275）都引用 Polearm（446813）与 twoHandPolearm_uniq16（2037232）。两者共用物品图标，分别保留各自的物品标识和词缀。
 
 ## 更新和验证
 

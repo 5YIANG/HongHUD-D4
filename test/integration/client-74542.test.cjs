@@ -20,6 +20,9 @@ test('3.3.1.74542 cross-group references preserve identity, including exceptions
     assert.equal(catalog.aspectAffixes.Asp_Legendary_Druid_114,2542976);
     assert.deepEqual(catalog.barbarianBodySlots[11],['Mace2H']);
     assert.deepEqual(catalog.barbarianBodySlots[12],['Axe2H','Polearm','Sword2H']);
+    assert.equal(catalog.sno[2059813],'2HPolearm_Unique_Generic_001');
+    assert.equal(catalog.itemTypes[catalog.sno[2059813]],'Polearm');
+    assert.equal(catalog.sno[2646275],'S14_2HPolearm_Unique_Generic_001');
     assert.equal(catalog.fakeGems.SoJ_FakeGem_Skull,2684015);
     for(const row of catalog.gem)assert.equal('Item_'+catalog.sno[row.id],row.key);
 });

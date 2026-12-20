@@ -25,7 +25,9 @@ test("InfinityBuilds reads split Flight responses and projects confirmed items, 
             affixes:[{value:20,affixId:"affix-s04-resource-max-allclasses",greater:true,swapped:true},
                 {value:1500,affixId:"affix-tempered-generic-lifemax-tier3",tempered:true}],
             sockets:["item-rune-condition-castrepeatskill-itm","item-rune-effect-critbuff-itm"]},
-            {slot:"weapon",itemId:"item-2hmace-legendary-generic-006-itm",aspectId:"aspect-asp-legendary-generic-135-x2-asp"}],
+            {slot:"weapon",itemId:"item-2hmace-legendary-generic-006-itm",aspectId:"aspect-asp-legendary-generic-135-x2-asp"},
+            {slot:"twoHander",kind:"mythic",itemId:"item-2hpolearm-unique-generic-001-itm",itemName:"破碎的誓言",
+                affixes:[{affixId:"affix-s04-life",value:2200}]}],
         mechanic:{type:"barbarian-expertise",expertiseId:"Barbarian_WeaponExpertise_2HPolearm.pow"},
         skillIcons:["whirlwind"],skills:{skills:{[id]:1},levelingPath:[id,id,"-"+id]},
         mercenary:{hired:"subo",hiredNodes:[17,11,14,9],reinforcement:"raheir",reinforcementSkill:"Bastion",reinforcementTrigger:"Injured"},
@@ -62,6 +64,9 @@ test("InfinityBuilds reads split Flight responses and projects confirmed items, 
     const plan=message.build.variants[0];
     assert.equal(plan.nodes[0].id,396);
     assert.equal(plan.source.raw.gear[0].affixes[0].swapped,true);
+    assert.equal(plan.source.gear[12].key,"2HPolearm_Unique_Generic_001");
+    assert.equal(plan.source.gear[12].itemType,"Polearm");
+    assert.ok(plan.gearAffixes.some(row=>row.slot==="长柄武器"&&row.name==="破碎的誓言"&&row.labels.includes("生命上限")));
     assert.equal(plan.source.variantId,v.variantId);
     assert.deepEqual(plan.paragon[1].connection,{parent:"Paragon_Barb_00",direction:[0,-1]});
 });

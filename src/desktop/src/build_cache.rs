@@ -162,9 +162,78 @@ fn load(home: &Path, name: &str) -> Option<(Value, usize)> {
     decode(home, &fs::read(home.join(name)).ok()?, name == COMPLETE)
 }
 
+// Older InfinityBuilds imports retained the weapon and its mods but skipped
+// the OCR row when the pre-S14 Item was missing from the type directory.
+fn restore_polearm(build: &mut Value) {
+    if build["source"]["platform"] != "InfinityBuilds" {
+        return;
+    }
+    let Some(count) = build["variants"].as_array().map(Vec::len) else { return };
+    for index in 0..count {
+        let variant = &build["variants"][index];
+        let item = &variant["source"]["gear"]["12"];
+        if item["key"] != "2HPolearm_Unique_Generic_001" || !item["itemType"].is_null()
+            || item["type"] != "uniqueItem" || item["name"].as_str().is_none_or(str::is_empty)
+        {
+            continue;
+        }
+        let Some(mods) = item["mods"].as_array() else { continue };
+        let Some(rows) = variant["gearAffixes"].as_array() else { continue };
+        if rows.iter().any(|row| row["slot"] == "长柄武器" && row["name"] == item["name"]) {
+            continue;
+        }
+        let mut labels = Vec::new();
+        let mut unresolved = 0;
+        let mut seen = std::collections::HashSet::new();
+        for row in mods {
+            let Some(key) = row["name"].as_str() else { unresolved += 1; continue };
+            if !seen.insert(key) {
+                continue;
+            }
+            let entry = &build["gearMods"][key];
+            let Some(label) = entry["label"].as_str() else { unresolved += 1; continue };
+            let label = if entry["tempered"] == true { format!("{label}（回火）") } else { label.to_owned() };
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        let target = json!({"name":item["name"],"slot":"长柄武器","labels":labels,"unresolved":unresolved});
+        let variant = &mut build["variants"][index];
+        variant["source"]["gear"]["12"]["itemType"] = json!("Polearm");
+        if let Some(rows) = variant["gearAffixes"].as_array_mut() {
+            rows.push(target);
+        }
+    }
+}
+
+#[test]
+fn cached_polearm_keeps_source_and_restores_only_the_missing_target() {
+    let mut build = json!({
+        "source":{"platform":"InfinityBuilds"},
+        "gearMods":{"S04_Life":{"label":"生命上限","tempered":false}},
+        "variants":[{"source":{"gear":{"12":{
+            "key":"2HPolearm_Unique_Generic_001","type":"uniqueItem","name":"破碎的誓言",
+            "mods":[{"name":"S04_Life"},{"name":"unknown"}]
+        }}},"gearAffixes":[]}]
+    });
+    let mut unknown = build.clone();
+    unknown["variants"][0]["source"]["gear"]["12"]["key"] = json!("unknown");
+    restore_polearm(&mut unknown);
+    assert_eq!(unknown["variants"][0]["gearAffixes"], json!([]));
+    restore_polearm(&mut build);
+    restore_polearm(&mut build);
+    let variant = &build["variants"][0];
+    assert_eq!(variant["source"]["gear"]["12"]["itemType"], "Polearm");
+    assert_eq!(variant["source"]["gear"]["12"]["key"], "2HPolearm_Unique_Generic_001");
+    assert_eq!(variant["gearAffixes"], json!([{
+        "slot":"长柄武器","name":"破碎的誓言","labels":["生命上限"],"unresolved":1
+    }]));
+}
+
 pub(super) fn decode(home: &Path, data: &[u8], require_complete: bool) -> Option<(Value, usize)> {
     let mut data: Value = serde_json::from_slice(data).ok()?;
     let mut build = data.get_mut("build")?.take();
+    restore_polearm(&mut build);
     let count = validate(&build, true).ok()?.variants.len();
     let index = usize::try_from(data["variant"].as_u64()?).ok()?;
     if index >= count || (require_complete && !complete(&build)) {
