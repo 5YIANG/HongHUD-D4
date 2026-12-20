@@ -85,6 +85,25 @@ test('item cards match client types and only project verified gem effects', () =
 
 const legacy = {bd:'25BM', class:'Barbarian', variants:[{name:'开荒', nodes:[]}]};
 
+test('Barbarian overview keeps both two-handers above dual wield without reordering targets', () => {
+  const {context:c,elements:e}=panel();
+  const gear={5:{name:'钝击',itemType:'Mace2H'},6:{name:'同名剑',itemType:'Sword'},
+    12:{name:'劈砍',itemType:'Polearm'},13:{name:'同名剑',itemType:'Sword'}};
+  const labels={Mace2H:'双手锤',Sword:'剑',Polearm:'长柄武器'};
+  function layout(className,ids){
+    const source={gear:Object.fromEntries(ids.map(id=>[id,gear[id]]))};
+    const gearAffixes=ids.map(id=>({slot:labels[gear[id].itemType],name:gear[id].name,labels:[]}));
+    c.show({...legacy,class:className,variants:[{name:'装备',nodes:[],source,gearAffixes}]},0,1,true,null);
+    c.browse('gear');
+    ids.forEach((id,i)=>assert.equal(c.sourceItem(gearAffixes[i]),gear[id]));
+    return Array.from(e.slots.children,row=>row.dataset.hand);
+  }
+  assert.deepEqual(layout('Barbarian',[5,6,12,13]),['0','2','1','3']);
+  assert.deepEqual(layout('Barbarian',[5,6,13]),['0','2','3']);
+  assert.deepEqual(layout('Barbarian',[13]),['3']);
+  assert.deepEqual(layout('Rogue',[5,12,13]),['0','1','2']);
+});
+
 test('unconfigured modules are independent of other variants and unresolved targets', () => {
   const {context:c,elements:e}=panel();
   e.slots.parentElement={};

@@ -484,6 +484,29 @@ function affixBox(name,guide=build,preview=false,display=name) {
   label.append(box,document.createTextNode(display));
   return label;
 }
+// Keep the source order for comparison, sockets and OCR. Only the overview
+// grid groups the Barbarian's two-handed weapons above main hand and offhand.
+function placeWeapons(rows,entries) {
+  const gear=variant().source?.gear;
+  const hands=build.class==='Barbarian' && gear ? ['5','12','6','13'].map(id=>gear[id]) : [];
+  const pending=[], used=new Set();
+  rows.forEach((row,index)=>{
+    if(row.className!=='piece weapon')return;
+    const src=hands.length && sourceItem(entries[index]);
+    const hand=src ? hands.indexOf(src) : -1;
+    if(hand<0 || used.has(hand))pending.push(row);
+    else {
+      used.add(hand);
+      row.dataset.hand=String(hand);
+    }
+  });
+  // Legacy rows without a source must not displace a known slot.
+  let hand=0;
+  for(const row of pending){
+    while(used.has(hand))hand++;
+    row.dataset.hand=String(hand++);
+  }
+}
 function gearCard(row,button,item,index) {
   const column = ['头盔','胸甲','手套','裤子'].includes(item.slot) ? 'armor' :
     ['靴子','护符','戒指一','戒指二'].includes(item.slot) ? 'jewel' : 'weapon';
@@ -2240,7 +2263,6 @@ function browse(page) {
     $('context-hint').textContent='攻略目标 · '+entries.length+' 个节点　滚轮缩放，拖动平移'+(variant().unmatched?'　'+variant().unmatched+' 未匹配':'');
     return;
   }
-  let hand = 0;
   const rows = entries.map((item,index)=>{
     const row = document.createElement('div'), button = document.createElement('button');
     const [label,name] = rowText(item,index);
@@ -2248,7 +2270,6 @@ function browse(page) {
     if (page==='warplan' && warPlan(item)) button.className += ' has-plan';
     if (page==='gear') {
       gearCard(row,button,item,index);
-      if (row.className==='piece weapon') row.dataset.hand = String(hand++);
     }
     else if(page==='warplan'){
       const heading=node('span','','war-heading');
@@ -2275,6 +2296,7 @@ function browse(page) {
     return row;
   });
   $('detail-host').replaceChildren();
+  if(page==='gear')placeWeapons(rows,entries);
   $('slots').replaceChildren(...rows);
   talismanPanel();
   $('slots').scrollTop = 0;

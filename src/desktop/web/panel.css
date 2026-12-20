@@ -595,10 +595,10 @@ dialog::backdrop {background:#000a;backdrop-filter:blur(2px)}
   #reader[data-mode=overview] .piece:is(.armor,[data-hand="0"],[data-hand="2"]) {grid-column:1}
   #reader[data-mode=overview] .piece[data-hand="0"],#reader[data-mode=overview] .piece[data-hand="1"] {grid-row:6}
   #reader[data-mode=overview] .piece[data-hand="2"],#reader[data-mode=overview] .piece[data-hand="3"] {grid-row:7}
-  #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid:has([data-hand="2"]) {grid-template-rows:repeat(7,minmax(min-content,1fr))}
+  #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid:has([data-hand="2"],[data-hand="3"]) {grid-template-rows:repeat(7,minmax(min-content,1fr))}
   #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid {container-type:size}
   #reader[data-mode=overview] .piece {--slot-size:clamp(36px,min(7.8cqw,calc(11.1cqh - 10px)),78px)}
-  #reader[data-mode=overview] .gear-grid:has([data-hand="2"]) .piece {--slot-size:clamp(36px,min(7.8cqw,calc(9.52cqh - 10px)),78px)}
+  #reader[data-mode=overview] .gear-grid:has([data-hand="2"],[data-hand="3"]) .piece {--slot-size:clamp(36px,min(7.8cqw,calc(9.52cqh - 10px)),78px)}
   #reader[data-mode=overview] .piece[data-place="靴子"] {grid-area:5/1}
 }
 @media(min-width:760px) and (max-height:925px){
@@ -937,7 +937,7 @@ dialog::backdrop {background:#000a;backdrop-filter:blur(2px)}
 .loadout-frame:is(:hover,:focus-visible){filter:brightness(1.35)}
 @media(min-width:760px){
  #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid:has(#talisman:not([hidden])){--aside:26%;grid-template-columns:minmax(150px,32fr) minmax(0,36fr) minmax(150px,32fr) var(--aside)}
- #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid:has([data-hand="2"]){--rows:7}
+ #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid:has([data-hand="2"],[data-hand="3"]){--rows:7}
  #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid:has(.loadout){grid-template-rows:repeat(var(--rows),minmax(min-content,1fr)) auto}
  #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid #detail-host:has(.loadout){grid-area:-2/1/-1/4;min-height:0;padding:0;contain:none;overflow:visible}
  #reader[data-mode=overview] .emblem:has(.loadout){height:auto;background:linear-gradient(#080707,#22201f);border-top:2px ridge #91816d;padding:10px 0 16px;justify-content:center}
@@ -945,7 +945,7 @@ dialog::backdrop {background:#000a;backdrop-filter:blur(2px)}
  #reader[data-mode=overview] #talisman{grid-area:1/4/-1/5;margin:-4px -10px -4px 0}
  #reader[data-mode=overview][aria-labelledby=tab-gear] .gear-grid .piece .slot{gap:7px}
  #reader[data-mode=overview] .gear-grid .piece{padding-inline:4px;--slot-size:clamp(35px,min(6cqw,calc(10.7cqh - 13px)),72px)}
- #reader[data-mode=overview] .gear-grid:has([data-hand="2"]) .piece{--slot-size:clamp(34px,min(6cqw,calc(9.3cqh - 15px)),70px)}
+ #reader[data-mode=overview] .gear-grid:has([data-hand="2"],[data-hand="3"]) .piece{--slot-size:clamp(34px,min(6cqw,calc(9.3cqh - 15px)),70px)}
 }
 @media(max-width:759px){
  #reader[data-mode=overview] #talisman {border-left:0;border-top:1px solid var(--edge)}
