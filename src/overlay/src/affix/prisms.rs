@@ -1,4 +1,4 @@
-use super::{comparison, label, traits, Line, ScanJob};
+use super::label;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -11,84 +11,19 @@ struct Table {
 #[derive(Deserialize)]
 struct Entry {
     label: String,
-    #[serde(default)]
-    percent: bool,
     #[serde(rename = "snoItem")]
     sno_item: Vec<u32>,
 }
 
 const TABLE: &str = include_str!("../../../../data/prisms.json");
 
-fn positive(text: &str) -> bool {
-    comparison::amount(text.trim()).is_some_and(|n| n > 0)
-}
-
-// Only the value at the template's variable position counts. In particular,
-// the fixed "10" in the Wrath condition is not a roll.
-fn description(raw: &str) -> Option<String> {
-    let text: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    let body = text.split(['[', '［', '【', '(', '（']).next()?;
-    if let Some(rest) = body.strip_prefix("消灭获得+") {
-        let end = rest.find(char::is_alphabetic)?;
-        return positive(&rest[..end]).then(|| format!("消灭获得{}", &rest[end..]));
-    }
-    if let Some(n) = body
-        .strip_prefix("攻击使闪避的冷却时间缩短")
-        .and_then(|s| s.strip_suffix('秒'))
-    {
-        return positive(n).then(|| "攻击使闪避的冷却时间缩短秒".into());
-    }
-    if let Some(n) = body.strip_prefix("每10次击杀获得+")?.strip_suffix("愤怒") {
-        return positive(n).then(|| "每次击杀获得愤怒".into());
-    }
-    None
-}
-
-pub(super) fn for_roll(raw: &str, job: &ScanJob, left: i32, line: &Line) -> Option<&'static [u32]> {
-    static POOLS: OnceLock<HashMap<String, Entry>> = OnceLock::new();
-    line.number_x?;
-    let numeric =
-        raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×'));
-    let name = if numeric {
-        label(raw)
-    } else {
-        description(raw)?
-    };
+pub(super) fn for_roll(raw: &str) -> Option<&'static [u32]> {
+    static POOLS: OnceLock<HashMap<String, Vec<u32>>> = OnceLock::new();
     let pools = POOLS.get_or_init(|| {
         let table: Table = serde_json::from_str(TABLE).expect("invalid prism catalog");
-        table
-            .entries
-            .into_iter()
-            .map(|e| (e.label.clone(), e))
-            .collect()
+        table.entries.into_iter().map(|e| (e.label, e.sno_item)).collect()
     });
-    let entry = pools.get(&name)?;
-    if numeric {
-        let valid = if let Some(value) = raw
-            .strip_prefix(['x', 'X', '×'])
-            .filter(|_| !raw.contains(['[', '［', '【']))
-        {
-            entry.percent
-                && name.ends_with("增倍")
-                && value
-                    .trim_end()
-                    .strip_suffix(&name)?
-                    .trim_end()
-                    .strip_suffix(['%', '％'])
-                    .is_some_and(positive)
-        } else if raw.starts_with(|c: char| c.is_ascii_digit()) {
-            entry.percent && comparison::Roll::valid_prism_value(&format!("+{raw}"), true)
-        } else {
-            comparison::Roll::valid_prism_value(raw, entry.percent)
-        };
-        if !valid {
-            return None;
-        }
-    }
-    if traits::excludes_prism(job, left, line, &name, raw) {
-        return None;
-    }
-    Some(&entry.sno_item)
+    pools.get(&label(raw)).map(Vec::as_slice)
 }
 
 #[cfg(test)]
@@ -99,21 +34,11 @@ mod tests {
     };
 
     fn for_roll(text: &str) -> &'static [u32] {
-        let line = Line {
-            text: text.into(),
-            rect: RectI {
-                x: 0,
-                y: 0,
-                w: 100,
-                h: 20,
-            },
-            number_x: Some(32),
-        };
-        super::for_roll(text, &empty_job(1440), 0, &line).unwrap_or_default()
+        super::for_roll(text).unwrap_or_default()
     }
 
     #[test]
-    fn prism_rolls_require_known_labels_and_values() {
+    fn prism_icons_follow_labels_even_with_wrapped_comparisons() {
         assert_eq!(for_roll("+2,565 生命上限"), [2533715]);
         assert_eq!(for_roll("+2,524护甲值[1,963-2,500]"), [2533715]);
         assert_eq!(for_roll("消灭获得 +2 怒气"), [2533718]);
@@ -125,21 +50,14 @@ mod tests {
         assert_eq!(for_roll("+35 点敏捷"), [2533710, 2533727]);
         assert_eq!(for_roll("+12 生命回复"), [2533715, 2533720]);
         assert_eq!(for_roll("+10 点全元素抗性"), [2533715, 2533724]);
+        assert_eq!(for_roll("+9.0% 攻击速度 [8.0 - 10.0]% ("), [2533710]);
+        assert_eq!(for_roll("x21% 暴击伤害增倍 [13 - 25]% ("), [2533710]);
+        assert_eq!(for_roll("+12护甲值（回火）"), [2533715]);
+        assert_eq!(for_roll("+2,524护甲值[1,250-2,000]"), [2533715]);
         for text in [
-            "3,506 护甲值",
             "+270 攻击次数",
             "x42% 暴击伤害增幅",
-            "+ 护甲值",
-            "每 10 次击杀获得 愤怒",
-            "+1% 护甲值",
-            "+9 攻击速度",
-            "+1,00 生命上限",
-            "+2,524护甲值[1,250-2,000]",
-            "+1,500护甲值+［1,250–2,000］(+1)",
-            "+1200生命上限[1,000-1,500]",
-            "+12护甲值（回火）",
-            "+1..5% 冷却时间缩减",
-            "+0 生命上限",
+            "+9.0%)",
             "",
             "+2 未知技能",
         ] {
@@ -220,15 +138,16 @@ mod tests {
             .unwrap()
             .views
             .remove(0);
-            assert_eq!(view.prism_rows.len(), 3, "{height}: {:?}", view.prism_rows);
+            assert_eq!(view.prism_rows.len(), 4, "{height}: {:?}", view.prism_rows);
             assert_eq!(view.prism_rows[0].1, [2533718]);
             assert_eq!(view.prism_rows[1].1, [2533715]);
-            assert_eq!(view.prism_rows[2].1, [2533715, 2533724]);
+            assert_eq!(view.prism_rows[2].1, [2533715]);
+            assert_eq!(view.prism_rows[3].1, [2533715, 2533724]);
             assert!(view.rows.iter().all(|r| r.y + r.h + 2 <= bottom));
             assert!(view.highlighted_rows().any(|r| r.y + r.h + 2 > bottom));
-            let before = view.prism_rows[2].0;
+            let before = view.prism_rows[3].0;
             view.translate((11, -60));
-            let after = view.prism_rows[2].0;
+            let after = view.prism_rows[3].0;
             assert_eq!((after.x, after.y), (before.x + 11, before.y - 60));
             assert!(view.highlighted_rows().all(|r| r.y + r.h + 2 <= bottom));
         }
@@ -272,7 +191,8 @@ mod tests {
             let strength = &[2533710, 2533727][..];
             let fury = &[2533718][..];
             if card == 0 {
-                assert_eq!(pools, [strength, fury]);
+                // Life and fire resistance both have a wrapped comparison delta.
+                assert_eq!(pools, [strength, &[2533715], fury, &[2533715, 2533724]]);
             } else {
                 assert_eq!(pools, [strength, fury, &[2533715, 2533724], &[2533718]]);
             }

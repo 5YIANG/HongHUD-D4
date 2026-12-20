@@ -153,24 +153,6 @@ fn temper_range(name: &str, text: &str) -> Option<bool> {
     }
 }
 
-pub(super) fn excludes_prism(job: &ScanJob, left: i32, line: &Line, name: &str, raw: &str) -> bool {
-    let crop = job.crop;
-    // OCR may put a decorative plus before the range or a comparison delta after it.
-    let is_temper = || {
-        if !matches!(name, "护甲值" | "生命上限") { return false; }
-        if temper_range(name, raw) == Some(true) { return true; }
-        let Some((prefix, tail)) = raw.split_once(['[', '［', '【']) else { return false };
-        let Some((range, _)) = tail.split_once([']', '］', '】']) else { return false };
-        let prefix = prefix.trim_end().trim_end_matches(['★', '✦', '◆', '◇', '▲', '▶', '。', '+']);
-        let range = range.replace(['−', '–'], "-").replace('，', ",");
-        temper_range(name, &format!("{prefix}[{range}]")) == Some(true)
-    };
-    temper_label(&line.text) || is_temper()
-        || (job.height == 1440 && crop.w > 0 && crop.h > 0
-            && job.pixels.len() == crop.w as usize * crop.h as usize * 4
-            && badge(job, left, line.rect) == Some(Badge::Defense))
-}
-
 impl Observed {
     // Bind this number to this exact resolved name. Neither a loose OCR
     // match nor the upper bound of a range is an observed roll.
@@ -1048,8 +1030,7 @@ mod eternal_tests {
         assert!(pick(&job, &row, &[false, true]).0.is_none());
         row.text = "+2,524护甲值[1,963-2,500]".into();
         assert!(pick(&job, &row, &[false, false]).1.is_empty());
-        // The badge is still present even if OCR supplied an ordinary range.
-        assert!(crate::affix::prisms::for_roll(&row.text, &job, 1445, &row).is_none());
+        assert_eq!(crate::affix::prisms::for_roll(&row.text), Some(&[2533715][..]));
         row.text = "+2,524护甲值[1,250-2,000]".into();
         for y in 565..582 {
             job.pixels[(y * 2560 + 1444) * 4..(y * 2560 + 1464) * 4].fill(0);

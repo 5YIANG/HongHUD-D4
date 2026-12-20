@@ -2430,23 +2430,24 @@ fn match_core_rows(
                 raw = &raw[sign..];
             }
         }
-        // Use the same cleaned prefix for target and non-target rows.
-        if let Some(pool) = prisms::for_roll(raw, job, left, line) {
-            view.prism_rows.push((mark_row(left, line.rect, height), pool));
-        }
-        if !raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×')) {
-            continue;
-        }
+        let numeric = raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×'));
         let explicit = raw.starts_with(['+', 'x', 'X', '×'])
             || raw
                 .chars()
                 .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ' ' | '%'))
                 .any(|c| c == '%');
-        if !explicit
+        if numeric && !explicit
             && line
                 .number_x
                 .is_none_or(|x| x < left + scaled(15.0) || x > left + scaled(53.0))
         {
+            continue;
+        }
+        // A comparison delta can wrap independently of the affix name.
+        if let Some(pool) = prisms::for_roll(raw) {
+            view.prism_rows.push((mark_row(left, line.rect, height), pool));
+        }
+        if !numeric {
             continue;
         }
         let Some(name) = vocabulary.resolve(raw) else {
