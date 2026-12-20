@@ -501,8 +501,9 @@ fn run_overlay(
             (selected.build, selected.build_key, selected.revision, selected.variant,
              selected.visible, selected.affix_style)
         } else {
-            // Standalone developer runs can use the repository sample.
-            (BuildData::load(&data_dir.join("build_25BM.json"))?, String::from("builtin"),
+            let path = args.windows(2).find(|pair| pair[0] == "--build")
+                .ok_or("请从桌面端选择攻略，或通过 --build 指定配装文件")?;
+            (BuildData::load(Path::new(&path[1]))?, String::from("standalone"),
              0, 0, true, affix::AffixStyle::default())
         };
     let mut build = Arc::new(build.with_item_power().with_class_hints().with_skill_plans());

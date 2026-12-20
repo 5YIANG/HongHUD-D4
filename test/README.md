@@ -15,6 +15,7 @@
 $tests = Get-ChildItem test -Recurse -File -Filter '*.test.cjs'
 node --test $tests.FullName
 node scripts/assets/panel-assets.mjs --check
+./test/integration/Test-ReleasePayload.ps1
 cargo test --locked --manifest-path src/desktop/Cargo.toml
 cargo test --locked --manifest-path src/overlay/Cargo.toml
 ```
