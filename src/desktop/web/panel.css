@@ -355,7 +355,11 @@ dialog::backdrop {background:#000a;backdrop-filter:blur(2px)}
 #reader[aria-labelledby=tab-gear] .slot {grid-template-columns:34px auto 1fr;padding:0 0 4px;gap:6px;min-height:34px;grid-column:1/-1;border:0;background:none;box-shadow:none}
 .piece .slot-name {color:var(--ivory);font-weight:600}
 .piece .slot-place {color:#c0b59f}
+#reader[data-mode=compare] .piece:has(.prism-icons) {column-gap:10px}
 .piece .core-affix {gap:5px;padding:1px 0;font-size:12px;line-height:1.55;border:0;overflow-wrap:anywhere}
+.prism-icons {display:flex;flex:none;gap:.08em;margin-left:auto}
+.prism-icon {width:.86em;height:1.3em;object-fit:contain}
+:is(#target-detail,.preview-item) .prism-icons {position:absolute;right:-.4em;top:0}
 .piece .core-affix input {width:12px;height:12px;flex:none}
 .piece .temper,.piece small {grid-column:1/-1}
 .piece small {color:var(--muted)}

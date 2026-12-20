@@ -16,7 +16,7 @@ mod repeat;
 pub(crate) mod gems;
 pub(crate) mod sockets;
 mod traits;
-mod prisms;
+pub(crate) mod prisms;
 mod rune_item;
 mod talisman_card;
 

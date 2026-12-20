@@ -85,6 +85,23 @@ test('item cards match client types and only project verified gem effects', () =
 
 const legacy = {bd:'25BM', class:'Barbarian', variants:[{name:'开荒', nodes:[]}]};
 
+test('guide affixes use all client prism icons in catalog order, including tempered labels', () => {
+  const {context:c}=panel();
+  const catalog=require('../../data/prisms.json');
+  c.loadCatalogs({}, {}, [], catalog);
+  for(const {label,snoItem} of catalog.entries){
+    for(const name of [label,label+'（回火）']){
+      const line=c.document.createElement('label');
+      c.appendPrisms(line,name);
+      assert.deepEqual(Array.from(line.firstElementChild.children,img=>img.src),
+        snoItem.map(id=>'http://hudart.localhost/prism-'+id),name);
+    }
+  }
+  const unknown=c.document.createElement('label');
+  c.appendPrisms(unknown,'未确认词缀');
+  assert.equal(unknown.children.length,0);
+});
+
 test('Barbarian overview keeps both two-handers above dual wield without reordering targets', () => {
   const {context:c,elements:e}=panel();
   const gear={5:{name:'钝击',itemType:'Mace2H'},6:{name:'同名剑',itemType:'Sword'},

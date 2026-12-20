@@ -41,7 +41,11 @@ function node(tag, text, cls) {
 let cards = [], onlyStars = false, managing = false, openingId = null;
 // The host loads the local catalogs once, before restoring a saved build.
 let artMeta = {}, trees = {}, skillBook = new Map();
-function loadCatalogs(meta, catalogs, skills) {
+let prismPools = new Map();
+function loadCatalogs(meta, catalogs, skills, prisms) {
+  const names = new Map(prisms?.items.map(item=>[item.snoItem,item.name]));
+  prismPools = new Map(prisms?.entries.map(entry=>[entry.label,
+    entry.snoItem.map(id=>({key:'prism-'+id,name:names.get(id)}))]));
   artMeta = meta;
   trees = catalogs;
   skillBook = new Map(skills.map(skill=>[skill.id,skill]));
@@ -326,6 +330,17 @@ function renderRoll(line,mod,entry,src,guide=build,tone="roll") {
     line.append(hint);
   }
 }
+function appendPrisms(line,name,makeArt=art) {
+  const pool=prismPools.get(name.replace(/（回火）$/, '').replace(/[^\p{L}]/gu,''));
+  if(!pool)return;
+  const badges=node('span','','prism-icons');
+  for(const prism of pool){
+    const img=makeArt(prism.key,'prism-icon',prism.name);
+    img.title=prism.name;
+    badges.append(img);
+  }
+  line.append(badges);
+}
 function itemCard(item,pinned,guide=build,v=variant(),target=detail,makeArt=art) {
   const source=planItem(item,v),src=source||{},grade=itemGrade(source,guide);
   const displayName=itemName(item,source);
@@ -399,6 +414,7 @@ function itemCard(item,pinned,guide=build,v=variant(),target=detail,makeArt=art)
     if(entry)renderRoll(text,mod,entry,src,guide,mark.tone);
     else text.textContent=name;
     line.replaceChildren(box,text);
+    appendPrisms(line,name,makeArt);
     if(tempered)text.append(node('small',gameText?' Tempered':' 回火','temper-label'));
     const labels=[display,mark.greater&&(gameText?'Greater affix':'强效词缀'),
       mark.master&&(gameText?'Masterworked':'精造词缀'),mark.changed&&(gameText?'Transfigured':'嬗变')].filter(Boolean);
@@ -540,7 +556,9 @@ function gearCard(row,button,item,index) {
         translated.add(localizedRoll(entry,mod.name).label+(entry.tempered?' (Tempered)':''));
       }
     }
-    row.append(affixBox(name,build,false,translated.size?[...translated].join(' / '):name));
+    const line=affixBox(name,build,false,translated.size?[...translated].join(' / '):name);
+    appendPrisms(line,name);
+    row.append(line);
   }
   if (item.unresolved) row.append(node('small',item.unresolved+' 条待确认'));
 }

@@ -1,20 +1,8 @@
 pub const GAP: f32 = 2.0;
 
-fn icon_bytes(sno_item: u32) -> Option<&'static [u8]> {
-    Some(match sno_item {
-        2533710 => include_bytes!("../../../data/prism_icons/2533710.webp"),
-        2533715 => include_bytes!("../../../data/prism_icons/2533715.webp"),
-        2533718 => include_bytes!("../../../data/prism_icons/2533718.webp"),
-        2533720 => include_bytes!("../../../data/prism_icons/2533720.webp"),
-        2533724 => include_bytes!("../../../data/prism_icons/2533724.webp"),
-        2533727 => include_bytes!("../../../data/prism_icons/2533727.webp"),
-        _ => return None,
-    })
-}
-
 /// Decode an embedded icon into a tightly-cropped RGBA image plus its size.
 pub fn decode(sno_item: u32) -> Option<(Vec<u8>, u32, u32)> {
-    let bytes = icon_bytes(sno_item)?;
+    let bytes = crate::panel_assets::prism(sno_item)?;
     let img = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     let raw = img.as_raw();

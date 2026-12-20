@@ -17,7 +17,7 @@ struct Entry {
 
 const TABLE: &str = include_str!("../../../../data/prisms.json");
 
-pub(super) fn for_roll(raw: &str) -> Option<&'static [u32]> {
+pub(crate) fn for_roll(raw: &str) -> Option<&'static [u32]> {
     static POOLS: OnceLock<HashMap<String, Vec<u32>>> = OnceLock::new();
     let pools = POOLS.get_or_init(|| {
         let table: Table = serde_json::from_str(TABLE).expect("invalid prism catalog");
