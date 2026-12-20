@@ -989,6 +989,10 @@ impl AffixScanner {
         } else {
             let found = if wheel {
                 self.locator.find_talisman(frame, size, cursor_x)
+            } else if equipment_tab && self.focus == rune_item::Focus::Equipment
+                && self.bag_hover.cell.is_some()
+            {
+                self.locator.find_inventory(frame, size, cursor_x)
             } else {
                 self.locator.find::<false>(frame, size, cursor_x)
             };

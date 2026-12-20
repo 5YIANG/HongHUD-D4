@@ -162,6 +162,11 @@ pub(crate) fn body_edges(
     // a pale banner outside the HongHUD wordmark or legacy title. Unlabelled
     // items and banners clipped by the viewport remain valid.
     let neighbor = |cx: i32, near: i32| {
+        // Once both items are tracked there is no third game tooltip.
+        // Stash and inventory dividers can otherwise consume the last gutter.
+        if bounds[1].is_some() {
+            return None;
+        }
         let y = detect(cx, near)?;
         // At the top of the character panel the frame can pass the metal
         // test. Its groove continues well past the presumed tooltip edge
@@ -211,6 +216,23 @@ pub(crate) fn body_edges(
 }
 
 impl CardLocator {
+    pub(crate) fn find_inventory(
+        &mut self,
+        frame: &[u8],
+        size: (usize, usize),
+        cursor_x: i32,
+    ) -> Option<LocatedCards> {
+        let cards = self.find::<false>(frame, size, cursor_x);
+        // The equipped comparison can be the only strong luminance edge.
+        // Retry in color only for a missing or distant bag tooltip.
+        if cards.is_none_or(|c| c.equipped.is_none()
+            && cursor_x - (c.hovered.x + c.hovered.w) > size.1 as i32 / 4)
+        {
+            return self.find::<true>(frame, size, cursor_x).or(cards);
+        }
+        cards
+    }
+
     pub(crate) fn find<const COLOR: bool>(
         &mut self,
         frame: &[u8],
@@ -724,6 +746,38 @@ mod tests {
             }
         }
         assert!(CardLocator::default().find::<false>(&frame, SIZE, 920).is_none());
+    }
+
+    #[test]
+    fn inventory_recovers_chromatic_rails_beside_a_stronger_comparison() {
+        let mut frame = vec![142; SIZE.0 * SIZE.1 * 4];
+        paint_card(&mut frame, 182, 140, true);
+        paint_card(&mut frame, 464, 164, true);
+        for y in 164..424 {
+            for x in (464..468).chain(724..728) {
+                let i = (y * SIZE.0 + x) * 4;
+                frame[i..i + 3].copy_from_slice(&[255, 12, 0]);
+            }
+        }
+        let mut locator = CardLocator::default();
+        let cards = locator.find_inventory(&frame, SIZE, 785).unwrap();
+        assert!((449..=471).contains(&cards.hovered.x));
+        assert!(cards.equipped.unwrap().x < cards.hovered.x);
+    }
+
+    #[test]
+    fn two_tracked_items_leave_no_third_comparison() {
+        let size = (2560, 1440);
+        let mut frame = vec![0u8; size.0 * size.1 * 4];
+        for x in 131..1747 {
+            for y in 440..448 {
+                frame[4 * (y * size.0 + x) + 1] = 64;
+            }
+            frame[4 * (454 * size.0 + x) + 2] = 185;
+        }
+        let item = |x| Some(RectI { x, y: 378, w: 536, h: 730 });
+        let edges = body_edges(&frame, size, [item(1211), item(671)]).unwrap();
+        assert_eq!((edges.left, edges.right), (671, 1747));
     }
 
     #[test]
