@@ -208,7 +208,7 @@ pub struct Direct2DOverlay {
     alt_tap: bool,
     pub rim_records: Vec<RimRecord>,
     // Lazily-created Direct2D bitmaps for tuning-prism badge icons.
-    prism_bitmaps: std::cell::RefCell<std::collections::HashMap<&'static str, ID2D1Bitmap>>,
+    prism_bitmaps: std::cell::RefCell<std::collections::HashMap<u32, ID2D1Bitmap>>,
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -1031,11 +1031,11 @@ impl Direct2DOverlay {
     }
 
     // Lazily decode + upload a tuning-prism badge into a D2D bitmap.
-    fn prism_bitmap(&self, name: &'static str) -> Option<ID2D1Bitmap> {
-        if let Some(bmp) = self.prism_bitmaps.borrow().get(name) {
+    fn prism_bitmap(&self, sno_item: u32) -> Option<ID2D1Bitmap> {
+        if let Some(bmp) = self.prism_bitmaps.borrow().get(&sno_item) {
             return Some(bmp.clone());
         }
-        let (rgba, w, h) = crate::prism_icons::decode(name)?;
+        let (rgba, w, h) = crate::prism_icons::decode(sno_item)?;
         // D2D target is B8G8R8A8_UNORM with premultiplied alpha. Swap R/B and
         // premultiply so translucent edges blend correctly.
         let mut bgra = Vec::with_capacity(rgba.len());
@@ -1062,7 +1062,7 @@ impl Direct2DOverlay {
                 .CreateBitmap(size, Some(bgra.as_ptr() as *const _), w * 4, &props)
                 .ok()?
         };
-        self.prism_bitmaps.borrow_mut().insert(name, bmp.clone());
+        self.prism_bitmaps.borrow_mut().insert(sno_item, bmp.clone());
         Some(bmp)
     }
 
@@ -1146,16 +1146,12 @@ impl Direct2DOverlay {
             .map(|view| view.captions(self.width, self.height)).unwrap_or_default();
 
         let font_px = (18.0 * m.scale).clamp(12.0, 24.0).round() as i32;
-        let has_prism_captions = self.visible
-            && affixes.iter().flatten().any(|v| !v.prism_rows.is_empty());
         if warplan.is_some() && self.visible {
             self.ensure_skill_font((self.height / 80).clamp(11, 24));
         } else if (paragon.is_some() || feedback.assignment.is_some()) && self.visible {
             self.ensure_skill_font(15);
         } else if self.visible && m.locked {
             self.ensure_skill_font(font_px);
-        } else if has_prism_captions {
-            self.ensure_skill_font((13.0 * m.scale).clamp(11.0, 18.0).round() as i32);
         }
 
         unsafe {
@@ -1686,17 +1682,20 @@ impl Direct2DOverlay {
             if row_h <= 1.0 {
                 continue;
             }
+            // Never show a partial pool or cover text when space is tight.
+            let mut icons = Vec::with_capacity(prisms.len());
+            for &sno in *prisms {
+                if let Some(bitmap) = self.prism_bitmap(sno) {
+                    let size = unsafe { bitmap.GetSize() };
+                    icons.push((bitmap, row_h * size.width / size.height));
+                }
+            }
+            if icons.len() != prisms.len()
+                || !crate::prism_icons::fits(row.w, icons.iter().map(|(_, w)| *w)) {
+                continue;
+            }
             let mut right = (row.x + row.w) as f32;
-            // Right-to-left so the first prism ends up leftmost.
-            for name in prisms.split_whitespace().rev() {
-                let key: &'static str = match name {
-                    "侵略" => "侵略", "保护" => "保护", "资源" => "资源",
-                    "实用" => "实用", "多彩" => "多彩", "娴熟" => "娴熟",
-                    _ => continue,
-                };
-                let Some(bmp) = self.prism_bitmap(key) else { continue };
-                let size = unsafe { bmp.GetSize() };
-                let icon_w = row_h * (size.width as f32 / size.height as f32);
+            for (bmp, icon_w) in icons.into_iter().rev() {
                 let top = row.y as f32;
                 let dst = D2D_RECT_F {
                     left: right - icon_w,
@@ -1710,7 +1709,7 @@ impl Direct2DOverlay {
                         None,
                     );
                 }
-                right -= icon_w + 2.0;
+                right -= icon_w + crate::prism_icons::GAP;
             }
         }
     }

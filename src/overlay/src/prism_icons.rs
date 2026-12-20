@@ -1,32 +1,73 @@
-// Tuning-prism badge icons, embedded into the binary so deployment never
-// depends on loose image files. Source: bubaigei.com/d4/prisms (16px badges).
-//
-// Each webp is decoded to RGBA and cropped to its non-transparent bounding
-// box, so the overlay can scale the icon body to the affix row height.
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
-// Chinese short name (as stored in prisms.json) -> embedded webp bytes.
-static AGGRESSIVE: &[u8] = include_bytes!("../../../data/prism_icons/aggressive.webp");
-static PROTECTOR: &[u8] = include_bytes!("../../../data/prism_icons/protector.webp");
-static RESOURCEFUL: &[u8] = include_bytes!("../../../data/prism_icons/resourceful.webp");
-static PRAGMATIC: &[u8] = include_bytes!("../../../data/prism_icons/pragmatic.webp");
-static CHROMATIC: &[u8] = include_bytes!("../../../data/prism_icons/chromatic.webp");
-static ADEPT: &[u8] = include_bytes!("../../../data/prism_icons/adept.webp");
+#[derive(Deserialize)]
+struct Table {
+    entries: Vec<Entry>,
+}
 
-pub fn icon_bytes(name: &str) -> Option<&'static [u8]> {
-    match name {
-        "侵略" => Some(AGGRESSIVE),
-        "保护" => Some(PROTECTOR),
-        "资源" => Some(RESOURCEFUL),
-        "实用" => Some(PRAGMATIC),
-        "多彩" => Some(CHROMATIC),
-        "娴熟" => Some(ADEPT),
-        _ => None,
+#[derive(Deserialize)]
+struct Entry {
+    label: String,
+    #[serde(rename = "snoItem")]
+    sno_item: Vec<u32>,
+}
+
+const TABLE: &str = include_str!("../../../data/prisms.json");
+pub const GAP: f32 = 2.0;
+
+pub fn fits(available: i32, widths: impl Iterator<Item = f32>) -> bool {
+    widths
+        .reduce(|a, b| a + GAP + b)
+        .is_some_and(|w| w <= available as f32)
+}
+
+pub fn for_roll(text: &str) -> &'static [u32] {
+    static POOLS: OnceLock<HashMap<String, Vec<u32>>> = OnceLock::new();
+    if !text.bytes().any(|b| b.is_ascii_digit()) {
+        return &[];
     }
+    let label: String = text
+        .chars()
+        .filter(|c| c.is_alphabetic() && !matches!(c, 'x' | 'X'))
+        .collect();
+    // Only these two client templates can have no leading roll marker.
+    if !(text.contains(['+', '×', '%', '['])
+        || text.starts_with(['x', 'X'])
+        || matches!(
+            label.as_str(),
+            "攻击使闪避的冷却时间缩短秒" | "每次击杀获得愤怒"
+        ))
+    {
+        return &[];
+    }
+    let pools = POOLS.get_or_init(|| {
+        let table: Table = serde_json::from_str(TABLE).expect("invalid prism catalog");
+        table
+            .entries
+            .into_iter()
+            .map(|e| (e.label, e.sno_item))
+            .collect()
+    });
+    pools.get(&label).map_or(&[], Vec::as_slice)
+}
+
+fn icon_bytes(sno_item: u32) -> Option<&'static [u8]> {
+    Some(match sno_item {
+        2533710 => include_bytes!("../../../data/prism_icons/2533710.webp"),
+        2533715 => include_bytes!("../../../data/prism_icons/2533715.webp"),
+        2533718 => include_bytes!("../../../data/prism_icons/2533718.webp"),
+        2533720 => include_bytes!("../../../data/prism_icons/2533720.webp"),
+        2533724 => include_bytes!("../../../data/prism_icons/2533724.webp"),
+        2533727 => include_bytes!("../../../data/prism_icons/2533727.webp"),
+        _ => return None,
+    })
 }
 
 /// Decode an embedded icon into a tightly-cropped RGBA image plus its size.
-pub fn decode(name: &str) -> Option<(Vec<u8>, u32, u32)> {
-    let bytes = icon_bytes(name)?;
+pub fn decode(sno_item: u32) -> Option<(Vec<u8>, u32, u32)> {
+    let bytes = icon_bytes(sno_item)?;
     let img = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     let raw = img.as_raw();
@@ -66,16 +107,44 @@ mod tests {
 
     #[test]
     fn all_prism_icons_decode() {
-        for name in ["侵略", "保护", "资源", "实用", "多彩", "娴熟"] {
-            let (rgba, w, h) = decode(name).expect(name);
+        let data: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+        let items = data["items"].as_array().unwrap();
+        assert_eq!(items.len(), 6);
+        for item in items {
+            let sno = item["snoItem"].as_u64().unwrap() as u32;
+            let (rgba, w, h) = decode(sno).unwrap();
             assert_eq!(rgba.len(), (w * h * 4) as usize);
-            assert!(w > 0 && h > 0, "{name}");
+            assert!(w > 0 && h > 0);
+        }
+        assert!(decode(2533731).is_none());
+    }
+
+    #[test]
+    fn prism_rolls_require_known_labels_and_values() {
+        assert_eq!(for_roll("+2,565 生命上限"), [2533715]);
+        assert_eq!(for_roll("+270 攻击速度"), [2533710]);
+        assert_eq!(for_roll("x42% 暴击伤害增倍"), [2533710]);
+        assert_eq!(for_roll("每 10 次击杀获得 +1 愤怒"), [2533718]);
+        assert_eq!(for_roll("攻击使闪避的冷却时间缩短 1.5 秒"), [2533720]);
+        assert_eq!(for_roll("+35 点敏捷"), [2533710, 2533727]);
+        assert_eq!(for_roll("+12 生命回复"), [2533715, 2533720]);
+        assert_eq!(for_roll("+10 点全元素抗性"), [2533715, 2533724]);
+        for text in [
+            "3,506 护甲值",
+            "+270 攻击次数",
+            "x42% 暴击伤害增幅",
+            "+ 护甲值",
+            "",
+            "+2 未知技能",
+        ] {
+            assert!(for_roll(text).is_empty(), "{text}");
         }
     }
 
     #[test]
-    fn unknown_prism_has_no_icon() {
-        assert!(icon_bytes("熵能").is_none());
-        assert!(decode("不存在").is_none());
+    fn prism_pool_needs_space_for_every_icon() {
+        assert!(!fits(0, [12.0].into_iter()));
+        assert!(!fits(38, [18.0, 19.0].into_iter()));
+        assert!(fits(39, [18.0, 19.0].into_iter()));
     }
 }

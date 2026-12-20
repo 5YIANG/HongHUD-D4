@@ -25,6 +25,8 @@ For original contributions assigned under the [Contribution Assignment Agreement
 - 本项目为玩家自制的独立第三方工具，与暴雪娱乐（Blizzard Entertainment）及暗黑核（d2core）无任何隶属、赞助或合作关系。请用户自行评估并遵守相关游戏服务协议。
 
 ### 4. 第三方组件与资源
+
+- **调谐棱柱**图标取自《暗黑破坏神 IV》客户端图集 `2DInventory_Tuning_Stone`。配方、词缀与图标来源见[核验说明](docs/prisms.md)，相关权利归各自权利人所有。
 - **PaddlePaddle PP-OCRv6 tiny 模型与字典**：位于 `data/assets/ocr/`，遵循 Apache-2.0 协议（见 `data/assets/ocr/LICENSE-APACHE`）。
 - **ONNX Runtime**：发布包内附带其许可证与第三方声明（见 `licenses/`）。
 - **Microsoft WebView2 / Visual C++ 运行库**：版权归 Microsoft Corporation 所有。

@@ -11,6 +11,7 @@
 ## 开发与运维
 
 - [游戏数据建模](game-data.md)
+- [调谐棱柱图标与词缀池核验](prisms.md)
 
 - [双端共享源码和构建依赖](../src/shared/README.md)
 - [资源生成与本机实验](../scripts/assets/panel/README.md)
