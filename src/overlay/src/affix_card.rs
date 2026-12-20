@@ -163,6 +163,21 @@ pub(crate) fn body_edges(
     // items and banners clipped by the viewport remain valid.
     let neighbor = |cx: i32, near: i32| {
         let y = detect(cx, near)?;
+        // At the top of the character panel the frame can pass the metal
+        // test. Its groove continues well past the presumed tooltip edge
+        // into the space above the shorter, located item. A clipped tooltip
+        // still counts when its groove ends at its own side rail.
+        if y <= scale(8) && near > y + scale(42) {
+            let inward = (center(focus) - cx).signum();
+            let continues = [40, 80, 120, 160].into_iter().filter(|&offset| {
+                let x = cx + inward * (half + scale(offset));
+                if !(0..w as i32).contains(&x) { return false; }
+                let green = |dy| frame[4 * ((y + scale(dy)) as usize * w + x as usize) + 1];
+                let groove = (8..=11).map(green).min().unwrap();
+                groove < 40 && green(0).max(green(3)) > groove + 20
+            }).count();
+            if continues >= 3 { return None; }
+        }
         if y >= scale(42) {
             let green = |dx: i32, dy: i32| {
                 frame[4 * ((y - dy) as usize * w + (cx + dx) as usize) + 1]
@@ -761,6 +776,35 @@ mod tests {
             }
             assert_eq!(body_edges(&frame, size, bounds).unwrap().left_top, expected);
         }
+    }
+
+    #[test]
+    fn character_frame_above_equipped_chest_is_not_a_second_card() {
+        let size = (2560, 1440);
+        let mut frame = vec![0u8; size.0 * size.1 * 4];
+        let chest = RectI { x: 1383, y: 161, w: 544, h: 836 };
+        let mut rail = |x0: usize, x1: usize, y: usize| {
+            for x in x0..x1 {
+                for j in 0..8 {
+                    frame[4 * ((y + j) * size.0 + x) + 1] = 64;
+                }
+                frame[4 * ((y + 14) * size.0 + x) + 2] = 185;
+            }
+        };
+        rail(1387, 1923, 274);
+        rail(1610, 2560, 1);
+        for dx in [-12, 0, 6, 10, 20] {
+            let bounds = [Some(RectI { x: chest.x + dx, ..chest }), None];
+            let edges = body_edges(&frame, size, bounds).unwrap();
+            assert_eq!((edges.right, edges.right_top), (1923 + dx, 274));
+        }
+        // A real neighboring card clipped by the top of the viewport
+        // must still reserve space, even before OCR has read it.
+        for y in 0..20 {
+            frame[4 * (y * size.0 + 1610)..4 * (y * size.0 + 1927)].fill(0);
+        }
+        let edges = body_edges(&frame, size, [Some(chest), None]).unwrap();
+        assert_eq!((edges.right, edges.right_top), (2463, 1));
     }
 
     #[test]
