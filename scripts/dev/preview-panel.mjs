@@ -11,7 +11,7 @@ const read = (path) => readFileSync(join(root, path));
 const text = (path) => read(path).toString("utf8");
 const port = Number(process.env.PANEL_PORT || 4180);
 const host = "127.0.0.1";
-const catalogs = ["panel-meta", "skilltree_zhCN", "skills_zhCN"].map(
+const catalogs = ["panel-meta", "skilltree_zhCN", "skills_zhCN", "prisms"].map(
   (k) => "data/" + k + ".json",
 );
 const files = [
@@ -106,6 +106,7 @@ function snapshot() {
 }
 let art;
 function image(key) {
+  if (/^prism-\d+$/.test(key)) return read("data/prism_icons/" + key.slice(6) + ".webp");
   const version = [
     stamp("data/panel.pack"),
     stamp("data/panel-index.json"),

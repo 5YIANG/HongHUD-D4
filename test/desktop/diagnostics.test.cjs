@@ -61,6 +61,9 @@ test('diagnostics settings expose the four limits and send independent changes t
   reply(false, 2);
 
   const details = element('always-show-details');
+  assert.equal(details.checked, true);
+  assert.match(element('context-hint').textContent, /自动展开/);
+  context.diagnosticsSettings({enabled:false, maxMb:2, path:logPath, alwaysShowDetails:false});
   assert.equal(details.checked, false);
   details.checked = true;
   details.onchange();
@@ -72,7 +75,7 @@ test('diagnostics settings expose the four limits and send independent changes t
   details.checked = false;
   details.onchange();
   assert.deepEqual(messages.shift(), { always_show_affix_details: false });
-  reply(false, 2);
+  context.diagnosticsSettings({enabled:false, maxMb:2, path:logPath, alwaysShowDetails:false});
   assert.match(element('context-hint').textContent, /F8/);
 
   limit.value = '5';

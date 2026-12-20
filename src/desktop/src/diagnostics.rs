@@ -190,8 +190,8 @@ mod tests {
         ] {
             assert!(state.update(&json!({(MAX_MB_KEY): bad})).is_some());
         }
-        assert_eq!(state.panel_state(None)["alwaysShowDetails"], false);
-        assert_eq!(state.update(&json!({(DETAILS_KEY): true})), None);
+        assert_eq!(state.panel_state(None)["alwaysShowDetails"], true);
+        assert_eq!(state.update(&json!({(DETAILS_KEY): false})), None);
         assert!(state.update(&json!({(DETAILS_KEY): "false"})).is_some());
         assert_eq!(state.panel_state(None)["hellwyrmMinimap"], true);
         assert_eq!(state.panel_state(None)["hellwyrmWorld"], true);
@@ -202,7 +202,7 @@ mod tests {
         let reopened = Diagnostics::new(&home, &home, Some(&override_path));
         assert_eq!(reopened.panel_state(None)["hellwyrmMinimap"], false);
         assert_eq!(reopened.panel_state(None)["hellwyrmWorld"], true);
-        assert_eq!(reopened.panel_state(None)["alwaysShowDetails"], true);
+        assert_eq!(reopened.panel_state(None)["alwaysShowDetails"], false);
         assert_eq!(reopened.panel_state(None)["enabled"], false);
         assert_eq!(reopened.panel_state(None)["maxMb"], 5);
         let output = fs::read_to_string(override_path).unwrap();

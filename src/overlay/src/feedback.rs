@@ -209,6 +209,17 @@ impl Feedback {
             let left = focus.x - edges.left > focus.w / 2;
             let right = edges.right - (focus.x + focus.w) > focus.w / 2;
             if left != right {
+                // A speculative rail across the hovered equipment slot can
+                // be the inventory divider. Keep its clearance, but expand
+                // away from the slot. A tracked comparison wins above.
+                if let Some(x) = self.hover_x {
+                    if right && (focus.x + focus.w..edges.right).contains(&x) {
+                        return Some(false);
+                    }
+                    if left && (edges.left..focus.x).contains(&x) {
+                        return Some(true);
+                    }
+                }
                 return Some(right);
             }
         }
@@ -442,6 +453,22 @@ mod tests {
         }
         let f = Feedback { bounds: [card(192, 0, 325), card(518, 0, 325)], ..Default::default() };
         assert_eq!(f.status_width(500), 172);
+    }
+
+    #[test]
+    fn inventory_divider_across_the_hovered_slot_cannot_reverse_expansion() {
+        let mut feedback = Feedback {
+            bounds: [Some(RectI { x: 1395, y: 412, w: 532, h: 830 }), None],
+            hover_x: Some(1987),
+            body_edges: Some(crate::affix_card::BodyEdges {
+                left: 1393, right: 2469, left_top: 526, right_top: 885,
+            }),
+            ..Default::default()
+        };
+        let panel = feedback.details((2560, 1440), (536, 869)).unwrap();
+        assert!(panel.x + panel.w < 1393);
+        feedback.bounds[1] = Some(RectI { x: 1935, y: 412, w: 532, h: 830 });
+        assert_eq!(feedback.expansion_right(), Some(true));
     }
 
     #[test]

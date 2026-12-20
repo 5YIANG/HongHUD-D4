@@ -38,6 +38,25 @@ function Get-Archive($name,$url,$hash) {
     $path
 }
 $env:HONGHUD_VERSION = $Version
+function Build-ReleaseBinary([string]$manifest) {
+    # Cargo invokes rustc in the crate directory. Remap absolute paths from
+    # dependencies, generated files and panic locations before linking.
+    $previous = $env:CARGO_ENCODED_RUSTFLAGS
+    $flags = @()
+    if ($previous) { $flags += $previous }
+    elseif ($env:RUSTFLAGS) { $flags += $env:RUSTFLAGS -split '\s+' | Where-Object { $_ } }
+    $prefixes = @($env:USERPROFILE, $env:CARGO_HOME, $env:RUSTUP_HOME, $root)
+    foreach ($prefix in $prefixes) {
+        if ($prefix) { $flags += "--remap-path-prefix=$prefix=." }
+    }
+    try {
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+        & cargo build --release --locked --manifest-path $manifest
+        if ($LASTEXITCODE) { throw "Build failed: $manifest" }
+    } finally {
+        $env:CARGO_ENCODED_RUSTFLAGS = $previous
+    }
+}
 foreach ($project in $layout.Desktop,$layout.Overlay) {
     if ($DevelopmentRoot) {
         $log = Join-Path $dist "dev/$(Split-Path $project -Leaf).log"
@@ -50,8 +69,7 @@ foreach ($project in $layout.Desktop,$layout.Overlay) {
             throw "编译失败，已停止启动。完整日志：$log"
         }
     } else {
-        & cargo build --release --locked --manifest-path "$root/$project/Cargo.toml"
-        if ($LASTEXITCODE) { throw "Build failed: $project" }
+        Build-ReleaseBinary "$root/$project/Cargo.toml"
     }
 }
 if ($DevelopmentRoot) {
@@ -162,9 +180,9 @@ if ($DevelopmentRoot) {
     Write-Output $stage
     return
 }
-Copy-Item "$root/Start-HongHUD.bat" $stage
+Copy-Item "$root/packaging/windows/Start-HongHUD.bat" $stage
 [IO.File]::WriteAllText("$dist/last-build.txt",$stage)
 if($StageOnly){Write-Output $stage;return}
 $zipName = if ($Offline) { "HongHUD-D4-$Version-test-windows-x64-offline.zip" } else { "HongHUD-D4-$Version-test-windows-x64.zip" }
 $zip=Join-Path $dist $zipName
-& "$PSScriptRoot/../release/Compress-HongHUD.ps1" -Stage $stage -Zip $zip
+& "$PSScriptRoot/../release/Compress-HongHUD.ps1" -Stage $stage -Zip $zip -Offline:$Offline

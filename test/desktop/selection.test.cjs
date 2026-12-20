@@ -85,6 +85,42 @@ test('item cards match client types and only project verified gem effects', () =
 
 const legacy = {bd:'25BM', class:'Barbarian', variants:[{name:'开荒', nodes:[]}]};
 
+test('guide affixes use all client prism icons in catalog order, including tempered labels', () => {
+  const {context:c}=panel();
+  const catalog=require('../../data/prisms.json');
+  c.loadCatalogs({}, {}, [], catalog);
+  for(const {label,snoItem} of catalog.entries){
+    for(const name of [label,label+'（回火）']){
+      const line=c.document.createElement('label');
+      c.appendPrisms(line,name);
+      assert.deepEqual(Array.from(line.firstElementChild.children,img=>img.src),
+        snoItem.map(id=>'http://hudart.localhost/prism-'+id),name);
+    }
+  }
+  const unknown=c.document.createElement('label');
+  c.appendPrisms(unknown,'未确认词缀');
+  assert.equal(unknown.children.length,0);
+});
+
+test('Barbarian overview keeps both two-handers above dual wield without reordering targets', () => {
+  const {context:c,elements:e}=panel();
+  const gear={5:{name:'钝击',itemType:'Mace2H'},6:{name:'同名剑',itemType:'Sword'},
+    12:{name:'劈砍',itemType:'Polearm'},13:{name:'同名剑',itemType:'Sword'}};
+  const labels={Mace2H:'双手锤',Sword:'剑',Polearm:'长柄武器'};
+  function layout(className,ids){
+    const source={gear:Object.fromEntries(ids.map(id=>[id,gear[id]]))};
+    const gearAffixes=ids.map(id=>({slot:labels[gear[id].itemType],name:gear[id].name,labels:[]}));
+    c.show({...legacy,class:className,variants:[{name:'装备',nodes:[],source,gearAffixes}]},0,1,true,null);
+    c.browse('gear');
+    ids.forEach((id,i)=>assert.equal(c.sourceItem(gearAffixes[i]),gear[id]));
+    return Array.from(e.slots.children,row=>row.dataset.hand);
+  }
+  assert.deepEqual(layout('Barbarian',[5,6,12,13]),['0','2','1','3']);
+  assert.deepEqual(layout('Barbarian',[5,6,13]),['0','2','3']);
+  assert.deepEqual(layout('Barbarian',[13]),['3']);
+  assert.deepEqual(layout('Rogue',[5,12,13]),['0','1','2']);
+});
+
 test('unconfigured modules are independent of other variants and unresolved targets', () => {
   const {context:c,elements:e}=panel();
   e.slots.parentElement={};
@@ -192,6 +228,9 @@ test('partial import exposes raw unknown slot as text, leaves skills available a
   const build = {...legacy, source:{season:16,channel:'ptr',revision:'321',issues:[issue]},
     variants:[{name:'开荒',nodes:[{name:'突刺打击',points:1,kind:'skill'}]}]};
   context.show(build,0,13,true,'25Cq');
+  assert.equal(elements.restore.hidden,true);
+  assert.equal(elements.restore.textContent,'');
+  context.show(build,0,13,true,build.bd);
   assert.match(elements.source.textContent,/S16.*ptr/);
   assert.match(elements['snapshot-info'].textContent,/本机缓存.*321/);
   assert.equal(elements['import-issues'].hidden,false);
@@ -201,7 +240,7 @@ test('partial import exposes raw unknown slot as text, leaves skills available a
   context.browse('gear');
   assert.match(elements.empty.textContent,/未读到/);
   assert.equal(elements.restore.hidden,false);
-  assert.match(elements.restore.textContent,/25Cq/);
+  assert.equal(elements.restore.textContent,'恢复本攻略完整版本');
   elements.restore.onclick();
   assert.deepEqual(messages.shift(),{restore:true,build_key:13});
   context.show({...legacy,source:{revision:'322',issues:[]}},0,14,false,null);
@@ -277,15 +316,15 @@ if (process.env.D4_IMPORT_EXPORT) test('render all exported sessions offline in 
     await page.evaluate(() => diagnosticsSettings({enabled:false, maxMb:2, path:'diagnostics.jsonl'}));
     await page.click('#settings-btn');
     const details = page.locator('#always-show-details');
-    assert.equal(await details.isChecked(), false);
-    await details.check();
-    assert.equal(await details.isDisabled(), true);
-    await page.evaluate(() => diagnosticsSettings({enabled:false, maxMb:2, path:'diagnostics.jsonl', alwaysShowDetails:true}));
     assert.equal(await details.isChecked(), true);
+    await details.uncheck();
+    assert.equal(await details.isDisabled(), true);
+    await page.evaluate(() => diagnosticsSettings({enabled:false, maxMb:2, path:'diagnostics.jsonl', alwaysShowDetails:false}));
+    assert.equal(await details.isChecked(), false);
     assert.ok(await page.locator('#settings').evaluate(d => d.scrollWidth <= d.clientWidth));
     await page.click('#settings button');
     await page.click('#settings-btn');
-    assert.equal(await details.isChecked(), true);
+    assert.equal(await details.isChecked(), false);
     await page.click('#settings button');
     let branches = 0, targets = 0, points = 0;
     for (const file of files) {

@@ -35,6 +35,8 @@ pub const CATALOGS: &str = concat!(
     include_str!("../../../data/skilltree_zhCN.json"),
     ",",
     include_str!("../../../data/skills_zhCN.json"),
+    ",",
+    include_str!("../../../data/prisms.json"),
     ")"
 );
 
@@ -62,6 +64,13 @@ fn offline_art_is_complete_and_local() {
         );
     }
     assert_eq!(offset, DATA.len());
+    let table: serde_json::Value = serde_json::from_str(include_str!("../../../data/prisms.json")).unwrap();
+    for item in table["items"].as_array().unwrap() {
+        let response = image(&format!("/prism-{}", item["snoItem"]));
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["Content-Type"], "image/webp");
+    }
+    assert_eq!(image("/prism-0").status(), 404);
     assert_eq!(image("/../panel.pack").status(), 404);
 }
 // Exercise the embedded panel without starting an overlay or opening the user's profile.

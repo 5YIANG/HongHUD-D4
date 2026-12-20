@@ -16,6 +16,7 @@ mod repeat;
 pub(crate) mod gems;
 pub(crate) mod sockets;
 mod traits;
+pub(crate) mod prisms;
 mod rune_item;
 mod talisman_card;
 
@@ -72,6 +73,9 @@ pub struct AffixView {
     pub slot: String,
     pub title: String,
     pub rows: Vec<RectI>,
+    // (affix row rect, prism item SNOs) for every affix we can recognize,
+    // independent of whether it is a build target.
+    pub prism_rows: Vec<(RectI, &'static [u32])>,
     pub stats: Vec<(usize, String, bool)>, // Row index, normalized name, core selection.
     rolls: Vec<comparison::Roll>,
     changes: Vec<comparison::Change>,
@@ -191,6 +195,10 @@ impl AffixView {
         self.header
     }
 
+    pub(crate) fn highlighted_rows(&self) -> impl Iterator<Item = RectI> + '_ {
+        self.rows.iter().copied().chain(self.prism_rows.iter().map(|(row, _)| *row))
+    }
+
     fn translate(&mut self, offset: (i32, i32)) {
         self.card = translated(self.card, offset);
         self.header = translated(self.header, offset);
@@ -202,6 +210,9 @@ impl AffixView {
             *row = translated(*row, offset);
         }
         for row in &mut self.rows {
+            *row = translated(*row, offset);
+        }
+        for (row, _) in &mut self.prism_rows {
             *row = translated(*row, offset);
         }
     }
@@ -978,6 +989,10 @@ impl AffixScanner {
         } else {
             let found = if wheel {
                 self.locator.find_talisman(frame, size, cursor_x)
+            } else if equipment_tab && self.focus == rune_item::Focus::Equipment
+                && self.bag_hover.cell.is_some()
+            {
+                self.locator.find_inventory(frame, size, cursor_x)
             } else {
                 self.locator.find::<false>(frame, size, cursor_x)
             };
@@ -2175,6 +2190,7 @@ fn match_tooltip(
             .map_or_else(|| target.slot.clone(), |check| check.expected.into()),
         title: title_name,
         rows,
+        prism_rows: Vec::new(),
         stats: Vec::new(),
         rolls: Vec::new(),
         changes: Vec::new(),
@@ -2414,19 +2430,24 @@ fn match_core_rows(
                 raw = &raw[sign..];
             }
         }
-        if !raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×')) {
-            continue;
-        }
+        let numeric = raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×'));
         let explicit = raw.starts_with(['+', 'x', 'X', '×'])
             || raw
                 .chars()
                 .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ' ' | '%'))
                 .any(|c| c == '%');
-        if !explicit
+        if numeric && !explicit
             && line
                 .number_x
                 .is_none_or(|x| x < left + scaled(15.0) || x > left + scaled(53.0))
         {
+            continue;
+        }
+        // A comparison delta can wrap independently of the affix name.
+        if let Some(pool) = prisms::for_roll(raw) {
+            view.prism_rows.push((mark_row(left, line.rect, height), pool));
+        }
+        if !numeric {
             continue;
         }
         let Some(name) = vocabulary.resolve(raw) else {
@@ -3585,6 +3606,7 @@ mod tests {
         let stamp = content_stamp(frame, size.0, size.1, row, size.1);
         let view = AffixView {
             slot: "手套".into(), title: title.into(), rows: vec![row],
+            prism_rows: Vec::new(),
             stats: Vec::new(), weapon_type: None, missing: Vec::new(), unresolved: 0,
             rolls: Vec::new(),
             changes: Vec::new(),

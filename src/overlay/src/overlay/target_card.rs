@@ -378,6 +378,30 @@ impl Direct2DOverlay {
 mod tests {
     use super::*;
     #[test]
+    fn controller_single_item_expands_away_from_the_character_panel() {
+        let mut image = image::load_from_memory(include_bytes!(
+            "../../../../test/fixtures/controller-inventory.jpg"
+        )).unwrap().into_rgba8();
+        for pixel in image.pixels_mut() { pixel.0.swap(0, 2); }
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let class = crate::ClassFrame::new(&image, w, h).unwrap();
+        // The character header can resemble a second rail above the equipped item.
+        for cursor in [(0, 0), (w as i32 - 1, h as i32 - 1)] {
+            let (x, _) = class.equipment_pointer(cursor);
+            let f = Feedback {
+                bounds: [Some(RectI { x: 1068, y: 412, w: 537, h: 840 }), None],
+                body_edges: Some(crate::affix_card::BodyEdges {
+                    left: 1068, right: 2144, left_top: 526, right_top: 71,
+                }),
+                hover_x: Some(x * 1440 / h as i32),
+                ..Default::default()
+            };
+            let panel = target_bounds(f, 2560, 1440, 740).unwrap();
+            assert_eq!((panel.x + panel.w + 12, panel.y + 61), (1068, 526));
+        }
+    }
+
+    #[test]
     fn extend_outward_from_stash_or_inventory_without_covering_the_source() {
         // 2560x1440 stash, column seven. Both sides fit a full-width card.
         let mut f = Feedback {

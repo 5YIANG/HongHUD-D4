@@ -4,7 +4,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{fs, io, path::Path};
 
-const COMPLETE: &str = "last-complete.json";
 const LAST: &str = "last.json";
 
 pub fn valid_id(id: &str) -> bool {
@@ -82,7 +81,17 @@ pub fn imported(home: &Path, id: &str, raw: &str) -> Result<Value> {
 
 fn apply_preferences(home: &Path, build: &mut Value) {
     let id = build["bd"].as_str().unwrap();
-    if let Ok(bytes) = fs::read(home.join(format!("core-{id}.json"))) {
+    let Ok(path) = super::shelf::core_path(home, id) else { return };
+    // Windows opens legacy filenames case-insensitively. Only inherit
+    // preferences when the spelling stored on disk matches this guide.
+    let legacy = || {
+        let name = format!("core-{id}.json");
+        if !home.join(&name).is_file() { return None; }
+        fs::read_dir(home).ok()?.flatten()
+            .find(|entry| entry.file_name().to_str() == Some(name.as_str()))
+            .and_then(|entry| fs::read(entry.path()).ok())
+    };
+    if let Some(bytes) = fs::read(path).ok().or_else(legacy) {
         if let Ok(keys) = serde_json::from_slice::<Vec<String>>(&bytes) {
             build["coreAffixes"] = json!(keys);
         }
@@ -151,40 +160,103 @@ impl Request {
 
 pub fn remember(home: &Path, build: &Value, variant: usize) -> io::Result<()> {
     let data = serde_json::to_vec(&json!({"build":build,"variant":variant}))?;
-    if complete(build) {
-        atomic_bytes(&home.join(COMPLETE), &data)?;
-    }
     atomic_bytes(&home.join(LAST), &data)?;
     super::shelf::save(home, build, variant, &data)
 }
 
-fn load(home: &Path, name: &str) -> Option<(Value, usize)> {
-    decode(home, &fs::read(home.join(name)).ok()?, name == COMPLETE)
+// Older InfinityBuilds imports retained the weapon and its mods but skipped
+// the OCR row when the pre-S14 Item was missing from the type directory.
+fn restore_polearm(build: &mut Value) {
+    if build["source"]["platform"] != "InfinityBuilds" {
+        return;
+    }
+    let Some(count) = build["variants"].as_array().map(Vec::len) else { return };
+    for index in 0..count {
+        let variant = &build["variants"][index];
+        let item = &variant["source"]["gear"]["12"];
+        if item["key"] != "2HPolearm_Unique_Generic_001" || !item["itemType"].is_null()
+            || item["type"] != "uniqueItem" || item["name"].as_str().is_none_or(str::is_empty)
+        {
+            continue;
+        }
+        let Some(mods) = item["mods"].as_array() else { continue };
+        let Some(rows) = variant["gearAffixes"].as_array() else { continue };
+        if rows.iter().any(|row| row["slot"] == "长柄武器" && row["name"] == item["name"]) {
+            continue;
+        }
+        let mut labels = Vec::new();
+        let mut unresolved = 0;
+        let mut seen = std::collections::HashSet::new();
+        for row in mods {
+            let Some(key) = row["name"].as_str() else { unresolved += 1; continue };
+            if !seen.insert(key) {
+                continue;
+            }
+            let entry = &build["gearMods"][key];
+            let Some(label) = entry["label"].as_str() else { unresolved += 1; continue };
+            let label = if entry["tempered"] == true { format!("{label}（回火）") } else { label.to_owned() };
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        let target = json!({"name":item["name"],"slot":"长柄武器","labels":labels,"unresolved":unresolved});
+        let variant = &mut build["variants"][index];
+        variant["source"]["gear"]["12"]["itemType"] = json!("Polearm");
+        if let Some(rows) = variant["gearAffixes"].as_array_mut() {
+            rows.push(target);
+        }
+    }
 }
 
-pub(super) fn decode(home: &Path, data: &[u8], require_complete: bool) -> Option<(Value, usize)> {
+#[test]
+fn cached_polearm_keeps_source_and_restores_only_the_missing_target() {
+    let mut build = json!({
+        "source":{"platform":"InfinityBuilds"},
+        "gearMods":{"S04_Life":{"label":"生命上限","tempered":false}},
+        "variants":[{"source":{"gear":{"12":{
+            "key":"2HPolearm_Unique_Generic_001","type":"uniqueItem","name":"破碎的誓言",
+            "mods":[{"name":"S04_Life"},{"name":"unknown"}]
+        }}},"gearAffixes":[]}]
+    });
+    let mut unknown = build.clone();
+    unknown["variants"][0]["source"]["gear"]["12"]["key"] = json!("unknown");
+    restore_polearm(&mut unknown);
+    assert_eq!(unknown["variants"][0]["gearAffixes"], json!([]));
+    restore_polearm(&mut build);
+    restore_polearm(&mut build);
+    let variant = &build["variants"][0];
+    assert_eq!(variant["source"]["gear"]["12"]["itemType"], "Polearm");
+    assert_eq!(variant["source"]["gear"]["12"]["key"], "2HPolearm_Unique_Generic_001");
+    assert_eq!(variant["gearAffixes"], json!([{
+        "slot":"长柄武器","name":"破碎的誓言","labels":["生命上限"],"unresolved":1
+    }]));
+}
+
+pub(super) fn decode(home: &Path, data: &[u8]) -> Option<(Value, usize)> {
     let mut data: Value = serde_json::from_slice(data).ok()?;
     let mut build = data.get_mut("build")?.take();
+    restore_polearm(&mut build);
     let count = validate(&build, true).ok()?.variants.len();
     let index = usize::try_from(data["variant"].as_u64()?).ok()?;
-    if index >= count || (require_complete && !complete(&build)) {
+    if index >= count {
         return None;
     }
     apply_preferences(home, &mut build);
     Some((build, index))
 }
 
-pub fn backup(home: &Path) -> Option<(Value, usize)> {
-    load(home, COMPLETE)
-}
-
 pub fn restore(home: &Path, current: &Value) -> Option<(Value, usize)> {
-    current["bd"].as_str()
-        .and_then(|id| super::shelf::open(home,id))
-        .filter(|(b,_)| complete(b))
-        .or_else(|| backup(home))
+    let id = current["bd"].as_str()?;
+    super::shelf::open(home, id).filter(|(b, _)| {
+        b["source"]["platform"] == current["source"]["platform"] && complete(b)
+    })
 }
 
 pub fn startup(home: &Path) -> Option<(Value, usize)> {
-    load(home, LAST).or_else(|| backup(home))
+    let bytes = fs::read(home.join(LAST)).ok()?;
+    decode(home, &bytes).or_else(|| {
+        // A damaged selection can only recover its own guide.
+        let saved: Value = serde_json::from_slice(&bytes).ok()?;
+        restore(home, &saved["build"])
+    })
 }

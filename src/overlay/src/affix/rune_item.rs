@@ -500,6 +500,7 @@ fn publish(
         slot: slot.into(),
         title: label,
         rows,
+        prism_rows: Vec::new(),
         rune_summary: Some(summary),
         talisman_summary: None,
         effect_details: details,

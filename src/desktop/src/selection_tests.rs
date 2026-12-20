@@ -456,6 +456,31 @@ fn shelf_manual_order_survives_selection_updates_undo_and_restart() {
 }
 
 #[test]
+fn a_partial_guide_never_recovers_another_guide_or_its_highlights() {
+    let home = TestHome::new();
+    let h = &home.0;
+    let full = sample();
+    build_cache::remember(h, &full, 1).unwrap();
+    assert!(!h.join("last-complete.json").exists());
+    atomic(&h.join("last-complete.json"), &json!({"build":full,"variant":1})).unwrap();
+    atomic(&h.join("core-25BM.json"), &json!(["护甲值"])).unwrap();
+    let mut partial = full.clone();
+    partial["bd"] = json!("25bm");
+    partial["source"]["issues"] = json!(["部分"]);
+    build_cache::remember(h, &partial, 0).unwrap();
+    assert_eq!(build_cache::startup(h), Some((partial.clone(), 0)));
+    assert!(build_cache::restore(h, &partial).is_none());
+    atomic(&shelf::core_path(h, "25bm").unwrap(), &json!(["力量"])).unwrap();
+    assert_eq!(shelf::open(h, "25bm").unwrap().0["coreAffixes"], json!(["力量"]));
+    assert_eq!(shelf::open(h, "25BM").unwrap().0["coreAffixes"], json!(["护甲值"]));
+    atomic(&h.join("last.json"), &json!({"build":partial,"variant":99})).unwrap();
+    assert!(build_cache::startup(h).is_none());
+    partial["bd"] = full["bd"].clone();
+    partial["source"]["platform"] = json!("InfinityBuilds");
+    assert!(build_cache::restore(h, &partial).is_none());
+}
+
+#[test]
 fn shelf_keeps_per_guide_selection_favorites_and_complete_snapshots() {
     let home = TestHome::new();
     let h = &home.0;
@@ -605,7 +630,7 @@ fn legacy_cache_starts_offline_without_assuming_a_revision() {
     assert_eq!(index, 4);
     assert_eq!(loaded, legacy);
     assert!(!build_cache::complete(&loaded));
-    assert!(build_cache::backup(&home.0).is_none());
+    assert!(build_cache::restore(&home.0, &loaded).is_none());
     assert_eq!(
         Request::Refresh.resolve(&sample(), &loaded, index).unwrap(),
         None
@@ -680,17 +705,18 @@ fn partial_or_failed_import_preserves_the_full_snapshot_and_local_preferences() 
     assert_eq!(engine.key, key);
     assert_eq!(home.selection()["revision"], 3);
     assert_eq!(build_cache::startup(&home.0), Some((partial, 1)));
-    assert_eq!(build_cache::backup(&home.0), Some((full.clone(), 1)));
+    assert_eq!(build_cache::restore(&home.0, &full), Some((full.clone(), 1)));
 
     atomic(&home.0.join("core-25BM.json"), &json!(["护甲值"])).unwrap();
     full["coreAffixes"] = json!(["护甲值"]);
+    atomic(&home.0.join("last.json"), &json!({"build":full,"variant":9})).unwrap();
+    assert_eq!(build_cache::startup(&home.0), Some((full, 1)));
     for invalid in [
         json!([]),
-        json!({"build":full,"variant":9}),
         json!({"build":{},"variant":0}),
     ] {
         atomic(&home.0.join("last.json"), &invalid).unwrap();
-        assert_eq!(build_cache::startup(&home.0), Some((full.clone(), 1)));
+        assert!(build_cache::startup(&home.0).is_none());
     }
 }
 
@@ -728,7 +754,7 @@ fn unverified_consumables_preserve_source_and_previous_complete_selection() {
         assert_eq!(partial["variants"], v["variants"]);
         assert!(!build_cache::complete(&partial));
         build_cache::remember(&home.0, &partial, 0).unwrap();
-        assert_eq!(build_cache::backup(&home.0), Some((valid.clone(), 0)));
+        assert_eq!(build_cache::restore(&home.0, &partial), Some((valid.clone(), 0)));
         assert_eq!(build_cache::startup(&home.0), Some((partial, 0)));
     }
 }
@@ -751,7 +777,7 @@ fn incomplete_socket_catalog_cannot_replace_a_complete_selection() {
     assert!(!build_cache::complete(&partial));
     assert_eq!(partial["variants"], valid["variants"]);
     build_cache::remember(&home.0, &partial, 0).unwrap();
-    assert_eq!(build_cache::backup(&home.0), Some((valid, 0)));
+    assert_eq!(build_cache::restore(&home.0, &partial), Some((valid, 0)));
     assert_eq!(build_cache::startup(&home.0), Some((partial, 0)));
     raw.as_object_mut().unwrap().remove("gearSockets");
     assert!(!build_cache::complete(&import(&raw)));
@@ -777,7 +803,7 @@ fn mercenary_conflict_keeps_source_and_last_complete_cache() {
     assert!(!build_cache::complete(&partial));
     assert_eq!(valid["variants"], partial["variants"]);
     build_cache::remember(&home.0, &partial, 0).unwrap();
-    assert_eq!(build_cache::backup(&home.0), Some((valid, 0)));
+    assert_eq!(build_cache::restore(&home.0, &partial), Some((valid, 0)));
     assert_eq!(build_cache::startup(&home.0), Some((partial, 0)));
 }
 
@@ -800,7 +826,7 @@ fn class_mechanics_conflict_does_not_displace_complete_cache() {
     assert!(!build_cache::complete(&bad));
     assert_eq!(build_cache::panel_guides(&bad).0, [None, None]);
     build_cache::remember(&home.0, &bad, 0).unwrap();
-    assert_eq!(build_cache::backup(&home.0), Some((valid, 0)));
+    assert_eq!(build_cache::restore(&home.0, &bad), Some((valid, 0)));
     assert_eq!(build_cache::startup(&home.0), Some((bad, 0)));
 }
 
@@ -1007,7 +1033,7 @@ fn bookmark_does_not_activate_or_overwrite_a_complete_plan() {
     assert!(build_cache::complete(&b));
     assert_eq!(index, 1);
     assert_eq!(build_cache::startup(&home.0).unwrap().0["bd"], "25At");
-    assert_eq!(build_cache::backup(&home.0).unwrap().0["bd"], "25At");
+    assert_eq!(build_cache::restore(&home.0, &active).unwrap().0["bd"], "25At");
     assert!(!home.0.join("session/selection.json").exists());
 }
 

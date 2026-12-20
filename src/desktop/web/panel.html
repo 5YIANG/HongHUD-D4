@@ -51,7 +51,7 @@
     <section id="importer">
       <form id="form">
         <label for="entry">构筑链接、攻略链接或暗黑核编号</label>
-        <div class="entry-row"><input id="entry" placeholder="例如 25BM，或粘贴分享文本" maxlength="16384" required autocomplete="off" spellcheck="false" aria-describedby="feedback"><button type="button" id="paste-guide" class="secondary">粘贴</button></div>
+        <div class="entry-row"><input id="entry" placeholder="输入暗黑核编号，或粘贴攻略链接、分享文本" maxlength="16384" required autocomplete="off" spellcheck="false" aria-describedby="feedback"><button type="button" id="paste-guide" class="secondary">粘贴</button></div>
         <div id="paste-list" hidden></div>
         <nav id="guide-sites" aria-label="在浏览器中查找攻略">
           <span>查找攻略 ↗</span>
@@ -150,8 +150,8 @@
       </select>
     </label>
     <p id="game-language-help" class="settings-detail">只影响助手内的游戏名称与描述。单语言内容保留原文，游戏高亮保持不变。</p>
-    <label class="check-option"><input id="always-show-details" type="checkbox" aria-describedby="details-help" disabled>一直显示装备词条对照</label>
-    <p id="details-help" class="settings-detail">悬停装备时自动展开，移开后收起。关闭此项可用 F8 手动切换。</p>
+    <label class="check-option"><input id="always-show-details" type="checkbox" aria-describedby="details-help" checked disabled>一直显示装备词条对照</label>
+    <p id="details-help" class="settings-detail">默认开启。悬停装备时自动展开，移开后收起。关闭此项可用 F8 手动切换。</p>
     <button type="button" class="quiet" id="settings-gear-key" aria-haspopup="dialog" aria-controls="gear-legend">查询装备图标与颜色</button>
     <fieldset id="hellwyrm-options" disabled class="map-options" aria-describedby="hellwyrm-help">
       <legend>地狱狂潮 · 蠕虫候选点</legend>

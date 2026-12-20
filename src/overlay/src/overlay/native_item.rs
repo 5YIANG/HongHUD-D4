@@ -14,6 +14,8 @@ use windows::Win32::Graphics::{
 #[derive(serde::Deserialize)]
 struct RawRow {
     kind: String,
+    #[serde(default)]
+    label: String,
     runs: Vec<(String, String)>,
     icon: String,
     core: bool,
@@ -35,6 +37,7 @@ pub(super) struct Row {
     kind: String,
     icon: String,
     core: bool,
+    prisms: Vec<String>,
     wide: Box<[u16]>,
     base: u32,
     effects: Box<[(u32, DWRITE_TEXT_RANGE)]>,
@@ -83,7 +86,14 @@ impl Row {
                 ));
             }
         }
+        let prisms = if row.kind == "core-affix" {
+            crate::affix::prisms::for_roll(&row.label).unwrap_or_default()
+                .iter().map(|id| format!("prism-{id}")).collect()
+        } else {
+            Vec::new()
+        };
         Self {
+            prisms,
             kind: row.kind,
             icon: row.icon,
             core: row.core,
@@ -142,13 +152,28 @@ impl Atlas {
             return None;
         }
         self.0.retain(|_, v| v.strong_count() > 0);
+        let quality = match spec.grade.as_str() {
+            "legendary" => 0xffa746,
+            "unique" => 0xffcca0,
+            "mythic" => 0xe4a6ff,
+            "set" => 0x8feb79,
+            "rare" => 0xfff000,
+            "magic" => 0x92a3ff,
+            _ => 0xe0d5c5,
+        };
+        let rows: Vec<_> = spec
+            .rows
+            .into_iter()
+            .map(|r| Row::prepare(r, quality))
+            .collect();
         let skin = format!("tooltip-{}", spec.grade);
         let mut assets = HashMap::new();
         let mut remaining = ART_BYTES;
         for id in FRAME
             .into_iter()
             .chain([skin.as_str(), spec.art.as_str()])
-            .chain(spec.rows.iter().map(|r| r.icon.as_str()))
+            .chain(rows.iter().map(|r| r.icon.as_str()))
+            .chain(rows.iter().flat_map(|r| r.prisms.iter().map(String::as_str)))
         {
             if id.is_empty() || assets.contains_key(id) {
                 continue;
@@ -172,20 +197,6 @@ impl Atlas {
             remaining = remaining.checked_sub(asset.as_raw().len())?;
             assets.insert(id.to_owned(), asset);
         }
-        let quality = match spec.grade.as_str() {
-            "legendary" => 0xffa746,
-            "unique" => 0xffcca0,
-            "mythic" => 0xe4a6ff,
-            "set" => 0x8feb79,
-            "rare" => 0xfff000,
-            "magic" => 0x92a3ff,
-            _ => 0xe0d5c5,
-        };
-        let rows = spec
-            .rows
-            .into_iter()
-            .map(|r| Row::prepare(r, quality))
-            .collect();
         Some(Item {
             amulet: spec.art == "item-Amulet" || spec.slot.as_deref() == Some("护符"),
             ring: spec.art == "item-Ring"
@@ -641,6 +652,9 @@ impl Item {
                 text.SetDrawingEffect(None, row.range()).ok()?;
             }
             painted?;
+            for (i, id) in row.prisms.iter().rev().enumerate() {
+                icon(id, 480. - i as f32 * 25., line.y, 35.);
+            }
         }
         Some(())
     }
@@ -777,6 +791,7 @@ mod tests {
                 ["roll-quality","1"],["roll-neutral","2"],["roll-yellow","3"],["roll-lilac","4"]]
         })).unwrap();
         let row = Row::prepare(raw, 0xffa746);
+        assert_eq!(row.prisms, ["prism-2533718"]);
         assert_eq!(row.effects.iter().map(|(c,_)| *c).collect::<Vec<_>>(),
             [0xbeb5a8, 0xf98f0a, 0x8b8bf6, 0xe1dfda, 0xedef13, 0xe0a8f0]);
         assert!(String::from_utf16_lossy(&row.wide).starts_with("+20"));

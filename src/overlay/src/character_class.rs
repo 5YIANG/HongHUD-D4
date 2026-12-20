@@ -251,6 +251,26 @@ impl<'a> ClassFrame<'a> {
             && [-3., 0., 3.].into_iter().any(|dx| self.luma(cx + dx, 741.) >= 115)
     }
 
+    fn bag_category(self, inset: f32) -> bool {
+        let center = self.width as f32 / self.scale - inset;
+        [731.0, 740.0, 747.0].into_iter().filter(|&y| {
+            [-18.0, 18.0].into_iter().all(|dx| {
+                let [r, g, b] = self.rgb(center + dx, y);
+                r >= 65 && r - g >= 45 && r - b >= 45
+            })
+        }).count() >= 2
+    }
+
+    // In controller mode the tooltip opens outside the character panel.
+    // Use its inner edge as the source, never a stale mouse position in the bag.
+    pub(crate) fn equipment_pointer(self, cursor: (i32, i32)) -> (i32, i32) {
+        if self.bag_category(316.0) && self.equipment_visible() {
+            (self.width as i32 - (711.0 * self.scale).round() as i32, -1)
+        } else {
+            cursor
+        }
+    }
+
     pub(crate) fn equipment_visible(self) -> bool {
         // The bag header and its red sort circle are below the paper doll.
         // Their locations are shared by both character-tab arrangements.
@@ -274,18 +294,7 @@ impl<'a> ClassFrame<'a> {
         // A side-by-side comparison can cover the sort control while the
         // selected bag category and the character tab are still exposed.
         // Controller mode shifts the active tab and bag category left for RB/RT.
-        let category = [280.0, 316.0].into_iter().any(|cx| {
-            [731.0, 740.0, 747.0]
-                .into_iter()
-                .filter(|&y| {
-                    [-18.0, 18.0].into_iter().all(|dx| {
-                        let [r, g, b] = self.rgb(right - cx + dx, y);
-                        r >= 65 && r - g >= 45 && r - b >= 45
-                    })
-                })
-                .count()
-                >= 2
-        });
+        let category = self.bag_category(280.0) || self.bag_category(316.0);
         (red_sort >= 6 || category) && tab_is_red
     }
 

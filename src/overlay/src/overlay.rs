@@ -19,11 +19,11 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_BITMAP_PROPERTIES,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
@@ -217,6 +217,8 @@ pub struct Direct2DOverlay {
     alt_down: bool,
     alt_tap: bool,
     pub rim_records: Vec<RimRecord>,
+    // Lazily-created Direct2D bitmaps for tuning-prism badge icons.
+    prism_bitmaps: std::cell::RefCell<std::collections::HashMap<u32, (ID2D1Bitmap, f32)>>,
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -812,6 +814,7 @@ impl Direct2DOverlay {
                 variant_idx: 0,
                 num_variants,
                 rim_records: Vec::new(),
+                prism_bitmaps: std::cell::RefCell::new(std::collections::HashMap::new()),
                 hellwyrm: Default::default(),
                 affix_style: AffixStyle::default(),
                 affix_details: false,
@@ -1072,6 +1075,43 @@ impl Direct2DOverlay {
         }
     }
 
+    // Lazily decode + upload a tuning-prism badge into a D2D bitmap.
+    fn prism_ratio(&self, sno_item: u32) -> Option<f32> {
+        if let Some((_, ratio)) = self.prism_bitmaps.borrow().get(&sno_item) {
+            return Some(*ratio);
+        }
+        let (rgba, w, h) = crate::prism_icons::decode(sno_item)?;
+        // D2D target is B8G8R8A8_UNORM with premultiplied alpha. Swap R/B and
+        // premultiply so translucent edges blend correctly.
+        let mut bgra = Vec::with_capacity(rgba.len());
+        for px in rgba.chunks_exact(4) {
+            let a = px[3] as u16;
+            bgra.extend_from_slice(&[
+                ((px[2] as u16 * a / 255) as u8),
+                ((px[1] as u16 * a / 255) as u8),
+                ((px[0] as u16 * a / 255) as u8),
+                px[3],
+            ]);
+        }
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width: w, height: h };
+        let bmp = unsafe {
+            self.d2d_rt
+                .CreateBitmap(size, Some(bgra.as_ptr() as *const _), w * 4, &props)
+                .ok()?
+        };
+        let ratio = w as f32 / h as f32;
+        self.prism_bitmaps.borrow_mut().insert(sno_item, (bmp, ratio));
+        Some(ratio)
+    }
+
     fn resize_surface(&mut self, width: i32, height: i32) -> windows::core::Result<()> {
         if self.dc_size == (width, height) {
             return Ok(());
@@ -1181,7 +1221,7 @@ impl Direct2DOverlay {
                         let scale = (self.height as f32 / 1152.0).clamp(0.65, 2.5);
                         let variant = &build.variants[self.variant_idx];
                         bottom >= 52 && affixes.into_iter().flatten().all(|view| {
-                            view.rows.iter().copied().chain(card_markers(view, build, variant, scale))
+                            view.highlighted_rows().chain(card_markers(view, build, variant, scale))
                                 .all(|r| r.y + r.h + 2 <= bottom)
                         })
                     });
@@ -1705,6 +1745,31 @@ impl Direct2DOverlay {
                     &D2D_RECT_F { left: left - 5.0 * scale, top: top + 2.0, right: left - 2.0 * scale, bottom: bottom - 2.0 },
                     brush,
                 );
+            }
+        }
+        // Anchor the full pool to the row edge, even over a long value range.
+        for (row, prisms) in &view.prism_rows {
+            let row_h = row.h as f32;
+            let mut right = (row.x + row.w) as f32;
+            for &sno in prisms.iter().rev() {
+                let Some(ratio) = self.prism_ratio(sno) else { continue };
+                let icons = self.prism_bitmaps.borrow();
+                let (bmp, _) = &icons[&sno];
+                let icon_w = row_h * ratio;
+                let top = row.y as f32;
+                let dst = D2D_RECT_F {
+                    left: right - icon_w,
+                    top,
+                    right,
+                    bottom: top + row_h,
+                };
+                unsafe {
+                    self.d2d_rt.DrawBitmap(
+                        bmp, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+                right -= icon_w + crate::prism_icons::GAP;
             }
         }
     }

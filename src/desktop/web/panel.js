@@ -41,7 +41,11 @@ function node(tag, text, cls) {
 let cards = [], onlyStars = false, managing = false, openingId = null;
 // The host loads the local catalogs once, before restoring a saved build.
 let artMeta = {}, trees = {}, skillBook = new Map();
-function loadCatalogs(meta, catalogs, skills) {
+let prismPools = new Map();
+function loadCatalogs(meta, catalogs, skills, prisms) {
+  const names = new Map(prisms?.items.map(item=>[item.snoItem,item.name]));
+  prismPools = new Map(prisms?.entries.map(entry=>[entry.label,
+    entry.snoItem.map(id=>({key:'prism-'+id,name:names.get(id)}))]));
   artMeta = meta;
   trees = catalogs;
   skillBook = new Map(skills.map(skill=>[skill.id,skill]));
@@ -326,6 +330,17 @@ function renderRoll(line,mod,entry,src,guide=build,tone="roll") {
     line.append(hint);
   }
 }
+function appendPrisms(line,name,makeArt=art) {
+  const pool=prismPools.get(name.replace(/（回火）$/, '').replace(/[^\p{L}]/gu,''));
+  if(!pool)return;
+  const badges=node('span','','prism-icons');
+  for(const prism of pool){
+    const img=makeArt(prism.key,'prism-icon',prism.name);
+    img.title=prism.name;
+    badges.append(img);
+  }
+  line.append(badges);
+}
 function itemCard(item,pinned,guide=build,v=variant(),target=detail,makeArt=art) {
   const source=planItem(item,v),src=source||{},grade=itemGrade(source,guide);
   const displayName=itemName(item,source);
@@ -399,6 +414,7 @@ function itemCard(item,pinned,guide=build,v=variant(),target=detail,makeArt=art)
     if(entry)renderRoll(text,mod,entry,src,guide,mark.tone);
     else text.textContent=name;
     line.replaceChildren(box,text);
+    appendPrisms(line,name,makeArt);
     if(tempered)text.append(node('small',gameText?' Tempered':' 回火','temper-label'));
     const labels=[display,mark.greater&&(gameText?'Greater affix':'强效词缀'),
       mark.master&&(gameText?'Masterworked':'精造词缀'),mark.changed&&(gameText?'Transfigured':'嬗变')].filter(Boolean);
@@ -484,6 +500,29 @@ function affixBox(name,guide=build,preview=false,display=name) {
   label.append(box,document.createTextNode(display));
   return label;
 }
+// Keep the source order for comparison, sockets and OCR. Only the overview
+// grid groups the Barbarian's two-handed weapons above main hand and offhand.
+function placeWeapons(rows,entries) {
+  const gear=variant().source?.gear;
+  const hands=build.class==='Barbarian' && gear ? ['5','12','6','13'].map(id=>gear[id]) : [];
+  const pending=[], used=new Set();
+  rows.forEach((row,index)=>{
+    if(row.className!=='piece weapon')return;
+    const src=hands.length && sourceItem(entries[index]);
+    const hand=src ? hands.indexOf(src) : -1;
+    if(hand<0 || used.has(hand))pending.push(row);
+    else {
+      used.add(hand);
+      row.dataset.hand=String(hand);
+    }
+  });
+  // Legacy rows without a source must not displace a known slot.
+  let hand=0;
+  for(const row of pending){
+    while(used.has(hand))hand++;
+    row.dataset.hand=String(hand++);
+  }
+}
 function gearCard(row,button,item,index) {
   const column = ['头盔','胸甲','手套','裤子'].includes(item.slot) ? 'armor' :
     ['靴子','护符','戒指一','戒指二'].includes(item.slot) ? 'jewel' : 'weapon';
@@ -517,7 +556,9 @@ function gearCard(row,button,item,index) {
         translated.add(localizedRoll(entry,mod.name).label+(entry.tempered?' (Tempered)':''));
       }
     }
-    row.append(affixBox(name,build,false,translated.size?[...translated].join(' / '):name));
+    const line=affixBox(name,build,false,translated.size?[...translated].join(' / '):name);
+    appendPrisms(line,name);
+    row.append(line);
   }
   if (item.unresolved) row.append(node('small',item.unresolved+' 条待确认'));
 }
@@ -1267,7 +1308,7 @@ function pasteGuide(raw,online=false,articleUrl){
   const list=$('paste-list');
   list.hidden=true;
   if(!links.length){
-    feedback('未识别到构筑。请使用支持平台的公开链接或暗黑核编号，例如 25BM。',false,true);
+    feedback('未识别到构筑。请使用支持平台的公开链接或暗黑核编号。',false,true);
     $('entry').focus();
   }else if(links.length===1)readGuide(links[0].input,online,articleUrl);
   else{
@@ -2240,7 +2281,6 @@ function browse(page) {
     $('context-hint').textContent='攻略目标 · '+entries.length+' 个节点　滚轮缩放，拖动平移'+(variant().unmatched?'　'+variant().unmatched+' 未匹配':'');
     return;
   }
-  let hand = 0;
   const rows = entries.map((item,index)=>{
     const row = document.createElement('div'), button = document.createElement('button');
     const [label,name] = rowText(item,index);
@@ -2248,7 +2288,6 @@ function browse(page) {
     if (page==='warplan' && warPlan(item)) button.className += ' has-plan';
     if (page==='gear') {
       gearCard(row,button,item,index);
-      if (row.className==='piece weapon') row.dataset.hand = String(hand++);
     }
     else if(page==='warplan'){
       const heading=node('span','','war-heading');
@@ -2275,6 +2314,7 @@ function browse(page) {
     return row;
   });
   $('detail-host').replaceChildren();
+  if(page==='gear')placeWeapons(rows,entries);
   $('slots').replaceChildren(...rows);
   talismanPanel();
   $('slots').scrollTop = 0;
@@ -2335,8 +2375,9 @@ function show(b,i,key,cached,backup,hints=[],plans={}) {
   $('import-issues').open = false;
   $('issue-count').textContent = '部分导入 · 查看 ' + issues.length + ' 项未确认内容';
   $('issue-list').replaceChildren(...issues.map(issue => node('li',issue)));
-  $('restore').hidden = !backup;
-  $('restore').textContent = backup ? '恢复完整缓存 · ' + backup : '';
+  const canRestore = !!b.bd && backup === b.bd;
+  $('restore').hidden = !canRestore;
+  $('restore').textContent = canRestore ? '恢复本攻略完整版本' : '';
   const title = b.title || b.bd;
   const {heading,credit} = splitTitle(title);
   $('headline').textContent = heading;
@@ -2411,7 +2452,7 @@ const diagnosticsLimit = $('diagnostics-max-mb');
 const miniMapCheck = $('hellwyrm-minimap');
 const worldMapCheck = $('hellwyrm-world');
 const settingsInputs = [detailsCheck, miniMapCheck, worldMapCheck, diagnosticsCheck, diagnosticsLimit];
-function diagnosticsSettings({enabled, maxMb, path, error, alwaysShowDetails = false, hellwyrmAvailable = false, hellwyrmMinimap = true, hellwyrmWorld = true}) {
+function diagnosticsSettings({enabled, maxMb, path, error, alwaysShowDetails = true, hellwyrmAvailable = false, hellwyrmMinimap = true, hellwyrmWorld = true}) {
   $('hellwyrm-options').disabled = !hellwyrmAvailable;
   $('hellwyrm-unavailable').hidden = hellwyrmAvailable;
   $('hellwyrm-help').hidden = !hellwyrmAvailable;

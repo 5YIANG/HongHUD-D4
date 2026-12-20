@@ -4,7 +4,7 @@
 
 ## 玩家与运行
 
-- [洪哥暗黑4助手使用说明](player-guide.md)
+- [洪哥暗黑4助手使用说明](player-guide.md)（含装备对照与 F8 设置）
 - [Mobalytics 第 16 赛季 79 条字段核验明细](mobalytics-s16-audit.md)
 - [五平台构筑导入、部分配置、第 16 赛季多职业原文实测与 74542 回放](import-platforms.md)
 - [地狱狂潮蠕虫候选点](hellwyrm.md)
@@ -13,6 +13,7 @@
 ## 开发与运维
 
 - [游戏数据建模](game-data.md)
+- [调谐棱柱图标与词缀池核验](prisms.md)
 
 - [双端共享源码和构建依赖](../src/shared/README.md)
 - [资源生成与本机实验](../scripts/assets/panel/README.md)

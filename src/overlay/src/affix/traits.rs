@@ -1030,6 +1030,7 @@ mod eternal_tests {
         assert!(pick(&job, &row, &[false, true]).0.is_none());
         row.text = "+2,524护甲值[1,963-2,500]".into();
         assert!(pick(&job, &row, &[false, false]).1.is_empty());
+        assert_eq!(crate::affix::prisms::for_roll(&row.text), Some(&[2533715][..]));
         row.text = "+2,524护甲值[1,250-2,000]".into();
         for y in 565..582 {
             job.pixels[(y * 2560 + 1444) * 4..(y * 2560 + 1464) * 4].fill(0);
