@@ -100,7 +100,11 @@ def generate(client, catalog_path):
                 or p.get("gbidAffixSkillTag") in skills or p.get("gbidAffixTag") in tags]
         text = label(entry["descTpl"])
         check(text and pool, sno)
+        percent = "%" in entry["descTpl"]
         row = rows.setdefault(text, dict(label=text, snoItem=pool, snoAffix=[]))
+        if not row["snoAffix"] and percent:
+            row["percent"] = True
+        check(row.get("percent", False) == percent, (text, sno, "unit"))
         check(row["snoItem"] == pool and sno not in row["snoAffix"], (text, sno))
         row["snoAffix"].append(sno)
     return dict(build=BUILD, items=items, entries=list(rows.values())), images

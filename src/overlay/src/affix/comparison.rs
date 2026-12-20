@@ -19,7 +19,7 @@ pub(super) struct Roll {
 
 // Accept a decimal with at most two fractional digits and well-formed
 // thousands separators. Keep integer hundredths for signed subtraction.
-fn amount(text: &str) -> Option<i64> {
+pub(super) fn amount(text: &str) -> Option<i64> {
     let (whole, fraction) = match text.split_once('.') {
         Some((whole, fraction)) if (1..=2).contains(&fraction.len()) => (whole, fraction),
         Some(_) => return None,
@@ -45,6 +45,10 @@ fn amount(text: &str) -> Option<i64> {
 }
 
 impl Roll {
+    pub(super) fn valid_prism_value(raw: &str, percent: bool) -> bool {
+        Self::parse(raw, 0, true).is_some_and(|r| r.hundredths > 0 && r.percent == percent)
+    }
+
     fn read(raw: &str, stat: usize) -> Option<Self> {
         Self::parse(raw, stat, false)
     }

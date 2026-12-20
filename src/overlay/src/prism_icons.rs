@@ -1,56 +1,7 @@
-use serde::Deserialize;
-use std::collections::HashMap;
-use std::sync::OnceLock;
-
-#[derive(Deserialize)]
-struct Table {
-    entries: Vec<Entry>,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    label: String,
-    #[serde(rename = "snoItem")]
-    sno_item: Vec<u32>,
-}
-
-const TABLE: &str = include_str!("../../../data/prisms.json");
 pub const GAP: f32 = 2.0;
 
-pub fn fits(available: i32, widths: impl Iterator<Item = f32>) -> bool {
-    widths
-        .reduce(|a, b| a + GAP + b)
-        .is_some_and(|w| w <= available as f32)
-}
-
-pub fn for_roll(text: &str) -> &'static [u32] {
-    static POOLS: OnceLock<HashMap<String, Vec<u32>>> = OnceLock::new();
-    if !text.bytes().any(|b| b.is_ascii_digit()) {
-        return &[];
-    }
-    let label: String = text
-        .chars()
-        .filter(|c| c.is_alphabetic() && !matches!(c, 'x' | 'X'))
-        .collect();
-    // Only these two client templates can have no leading roll marker.
-    if !(text.contains(['+', '×', '%', '['])
-        || text.starts_with(['x', 'X'])
-        || matches!(
-            label.as_str(),
-            "攻击使闪避的冷却时间缩短秒" | "每次击杀获得愤怒"
-        ))
-    {
-        return &[];
-    }
-    let pools = POOLS.get_or_init(|| {
-        let table: Table = serde_json::from_str(TABLE).expect("invalid prism catalog");
-        table
-            .entries
-            .into_iter()
-            .map(|e| (e.label, e.sno_item))
-            .collect()
-    });
-    pools.get(&label).map_or(&[], Vec::as_slice)
+pub fn fits(available: i32, width: f32, count: usize) -> bool {
+    count > 0 && width + (count - 1) as f32 * GAP <= available as f32
 }
 
 fn icon_bytes(sno_item: u32) -> Option<&'static [u8]> {
@@ -107,7 +58,8 @@ mod tests {
 
     #[test]
     fn all_prism_icons_decode() {
-        let data: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/prisms.json")).unwrap();
         let items = data["items"].as_array().unwrap();
         assert_eq!(items.len(), 6);
         for item in items {
@@ -120,31 +72,9 @@ mod tests {
     }
 
     #[test]
-    fn prism_rolls_require_known_labels_and_values() {
-        assert_eq!(for_roll("+2,565 生命上限"), [2533715]);
-        assert_eq!(for_roll("+270 攻击速度"), [2533710]);
-        assert_eq!(for_roll("x42% 暴击伤害增倍"), [2533710]);
-        assert_eq!(for_roll("每 10 次击杀获得 +1 愤怒"), [2533718]);
-        assert_eq!(for_roll("攻击使闪避的冷却时间缩短 1.5 秒"), [2533720]);
-        assert_eq!(for_roll("+35 点敏捷"), [2533710, 2533727]);
-        assert_eq!(for_roll("+12 生命回复"), [2533715, 2533720]);
-        assert_eq!(for_roll("+10 点全元素抗性"), [2533715, 2533724]);
-        for text in [
-            "3,506 护甲值",
-            "+270 攻击次数",
-            "x42% 暴击伤害增幅",
-            "+ 护甲值",
-            "",
-            "+2 未知技能",
-        ] {
-            assert!(for_roll(text).is_empty(), "{text}");
-        }
-    }
-
-    #[test]
     fn prism_pool_needs_space_for_every_icon() {
-        assert!(!fits(0, [12.0].into_iter()));
-        assert!(!fits(38, [18.0, 19.0].into_iter()));
-        assert!(fits(39, [18.0, 19.0].into_iter()));
+        assert!(!fits(0, 12.0, 1));
+        assert!(!fits(38, 37.0, 2));
+        assert!(fits(39, 37.0, 2));
     }
 }

@@ -19,6 +19,12 @@
 
 简中显示模板取自主线导入目录的暗黑核数据。以其中 new 且未淬炼的装备词缀为范围，仅取本版本核实的 dwFlags 1027、1035、1091。按 SNO、原始键、类别、属性 ID 和参数核对客户端记录。多个 SNO 归一成同一 OCR 文本时必须得到相同的棱柱集合。未识别的文本不显示图标。版本变更须重新核对字段布局和范围。
 
+## 悬浮层判定
+
+词缀行先复用装备 OCR 的前缀清洗。普通数值使用装备对比的数值解析规则，百分比单位由导入目录的模板确定。描述型词缀单独检查实际数值位置，击杀条件里的固定次数不能当作资源值。发现回火标记、已知回火范围或防御回火图标时跳过。图标证据沿用主线 1440p 采样条件，其他分辨率主要依赖文本证据。
+
+棱柱与攻略命中行共同决定局部绘制高度。单行空间不足时整组省略。位图和裁剪后的宽高比首次加载后复用。
+
 ## 复验
 
 在仓库根目录使用带 Pillow 和 WebP 支持的 Python 3.11+。默认只读，显式加 `--write` 才会更新产物。早于 #31 的工作区需加 `--catalog <主线工作区>/data/import-catalog.json.gz`。
@@ -26,6 +32,9 @@
 ```powershell
 python -B -X utf8 scripts/assets/build-prisms.py --client "E:\Games\Diablo IV"
 node --test test/overlay/prisms.test.cjs
+cargo test --locked --manifest-path src/overlay/Cargo.toml prism
 ```
+
+将发布版 ONNX Runtime DLL 放在测试可执行文件旁，再运行 `cargo test --locked --manifest-path src/overlay/Cargo.toml prism_real_pair -- --ignored` 回放真实胸甲双卡。1080p、1440p、1600p、2160p 的绘制边界和卡片位移使用构造的 OCR 行验证。
 
 [原始样本](../test/fixtures/prisms-pr30.json) 保留 PR #30 提交 a809497 的 287 条输入，仅作对照。生成器先从配方和词缀独立计算，再逐项比对。74542 共 331 个词缀 SNO、287 个标签，其中 13 个跨池。离线测试校验样本、引用及完整覆盖，客户端复验另逐像素核对图标。

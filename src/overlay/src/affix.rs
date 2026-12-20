@@ -15,6 +15,7 @@ mod comparison;
 pub(crate) mod gems;
 pub(crate) mod sockets;
 mod traits;
+mod prisms;
 mod rune_item;
 mod talisman_card;
 
@@ -191,6 +192,10 @@ impl AffixView {
 
     pub fn tooltip_header(&self) -> RectI {
         self.header
+    }
+
+    pub(crate) fn highlighted_rows(&self) -> impl Iterator<Item = RectI> + '_ {
+        self.rows.iter().copied().chain(self.prism_rows.iter().map(|(row, _)| *row))
     }
 
     fn translate(&mut self, offset: (i32, i32)) {
@@ -2184,17 +2189,6 @@ fn match_core_rows(
         let mut raw = line
             .text
             .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '×' && c != '+');
-        // Descriptive rolls may put the number after the name.
-        let prisms = crate::prism_icons::for_roll(raw);
-        if !prisms.is_empty() {
-            let mut cap = mark_row(left, line.rect, height);
-            let free_x = line.rect.x + line.rect.w + scaled(6.0);
-            cap.w = cap.x + cap.w - free_x;
-            cap.x = free_x;
-            if cap.w > 0 {
-                view.prism_rows.push((cap, prisms));
-            }
-        }
         if !raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×')) {
             // The affix icon can be recognized as a letter or a Chinese
             // character directly before the value (for example "I。+6,565").
@@ -2205,6 +2199,16 @@ fn match_core_rows(
                     .then_some(index)
             }) {
                 raw = &raw[sign..];
+            }
+        }
+        // Use the same cleaned prefix for target and non-target rows.
+        if let Some(pool) = prisms::for_roll(raw, job, left, line) {
+            let mut cap = mark_row(left, line.rect, height);
+            let free_x = line.rect.x + line.rect.w + scaled(6.0);
+            cap.w = cap.x + cap.w - free_x;
+            cap.x = free_x;
+            if cap.w > 0 {
+                view.prism_rows.push((cap, pool));
             }
         }
         if !raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | 'x' | 'X' | '×')) {
