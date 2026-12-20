@@ -7,9 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v0.0.2)'
+        description: 'Test build version (e.g. v1.2.3-rc.1)'
         required: true
-        default: 'v0.0.8'
 
 permissions:
   contents: read
@@ -17,6 +16,9 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    outputs:
+      stable: ${{ steps.ver.outputs.stable }}
+      tag_object: ${{ steps.ver.outputs.tag_object }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,17 +26,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve release version
+      - name: Validate release and stamp the build checkout
         id: ver
         shell: pwsh
         env:
           MANUAL_VERSION: ${{ inputs.version }}
-        run: |
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
-          if ($LASTEXITCODE -ne 0) { throw 'Build releases only from commits on main.' }
-          $v = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:MANUAL_VERSION } else { $env:GITHUB_REF_NAME }
-          if ($v -cnotmatch '\Av[0-9][A-Za-z0-9._+-]*\z') { throw 'Expected a version such as v0.0.2.' }
-          "version=$v" >> $env:GITHUB_OUTPUT
+        run: node scripts/release/prepare-release.cjs
 
       - name: Locate x64 Windows SDK tools
         shell: pwsh
@@ -61,6 +58,13 @@ jobs:
         run: |
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:VERSION -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and !$env:HONGHUD_UPDATE_PUBLIC_KEY) { throw 'Missing UPDATE_PUBLIC_KEY' }
           ./scripts/build/Build-HongHUD.ps1 -Version $env:VERSION
+          $stage = Get-Content -LiteralPath dist/last-build.txt
+          foreach ($path in "$stage/HongHUD-D4.exe", "$stage/bin/HongHUD-Overlay.exe") {
+            $info = (Get-Item -LiteralPath $path).VersionInfo
+            if ($info.FileVersion -cne $env:VERSION.Substring(1) -or $info.ProductVersion -cne $env:VERSION.Substring(1)) {
+              throw "Unexpected Windows file version: $path"
+            }
+          }
 
       - name: Test desktop settings and updater
         shell: pwsh
@@ -90,7 +94,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-windows-x64
-          path: dist/*.zip*
+          path: |
+            dist/*.zip*
+            dist/release-notes.md
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -112,16 +118,25 @@ jobs:
           clean: false
           persist-credentials: false
           path: source
-      - name: Read player-facing feature summary from the tagged source
+          ref: ${{ github.sha }}
+      - name: Check the tag has not moved during the build or approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.build-windows.outputs.tag_object }}
+        run: |
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          test "$actual" = "$EXPECTED"
+      - name: Read the annotation captured during the build
         id: highlights
         shell: pwsh
         run: |
-          $notes = (Get-Content -Raw -Encoding utf8 -LiteralPath source/docs/release-highlights.md).Trim()
+          Move-Item -LiteralPath dist/release-notes.md -Destination release-notes.md
+          $notes = (Get-Content -Raw -Encoding utf8 -LiteralPath release-notes.md).Trim()
           if (!$notes) { throw 'Missing release highlights' }
           $delimiter = [guid]::NewGuid().ToString('N')
           "notes<<$delimiter`n$notes`n$delimiter" >> $env:GITHUB_OUTPUT
       - name: Sign stable update feed
-        if: ${{ !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
+        if: needs.build-windows.outputs.stable == 'true'
         shell: pwsh
         env:
           VERSION: ${{ github.ref_name }}
@@ -133,6 +148,7 @@ jobs:
         with:
           name: "HongHUD-D4 ${{ github.ref_name }} (Windows x64)"
           fail_on_unmatched_files: true
+          prerelease: ${{ needs.build-windows.outputs.stable != 'true' }}
           generate_release_notes: true
           body: |
             **HongHUD · 洪哥暗黑4助手 ${{ github.ref_name }}**（Windows x64 轻量版，由 GitHub Actions 自动构建）

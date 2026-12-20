@@ -8,9 +8,10 @@
 - [Mobalytics 第 16 赛季 79 条字段核验明细](mobalytics-s16-audit.md)
 - [五平台构筑导入、部分配置、第 16 赛季多职业原文实测与 74542 回放](import-platforms.md)
 - [地狱狂潮蠕虫候选点](hellwyrm.md)
-- [release-highlights](release-highlights.md)
 
 ## 开发与运维
+
+- [用带注释的 Tag 发布 Windows 便携版](release-highlights.md)
 
 - [游戏数据建模](game-data.md)
 - [调谐棱柱图标与词缀池核验](prisms.md)

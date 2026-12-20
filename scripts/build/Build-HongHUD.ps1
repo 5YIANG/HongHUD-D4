@@ -1,6 +1,6 @@
 ﻿param(
     [string]$Cache = (Join-Path ([IO.Path]::GetTempPath()) 'honghud-native-spike'),
-    [string]$Version = 'v0.0.8',
+    [string]$Version,
     [switch]$StageOnly,
     [switch]$Offline,
     [string]$HellwyrmAtlas,
@@ -14,6 +14,11 @@ if ($DevelopmentRoot) {
     $root = (Resolve-Path -LiteralPath $DevelopmentRoot).Path
 }
 $layout = & "$PSScriptRoot/Get-SourceLayout.ps1" -Root $root
+if (!$Version) {
+    $package = Select-String -LiteralPath "$root/$($layout.Desktop)/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+    if (!$package) { throw 'Missing desktop package version.' }
+    $Version = 'v' + $package.Matches[0].Groups[1].Value
+}
 $catalogPath = "$root/$($layout.Catalog)"
 # A stale development copy must never stand in for a missing source asset.
 $requiredAssets = @('ocr/tiny_det.onnx','ocr/tiny_rec.onnx','ocr/tiny_dict.txt','ocr/LICENSE-APACHE',
