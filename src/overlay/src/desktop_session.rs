@@ -56,9 +56,36 @@ pub struct Selection {
     pub build_key: String,
     pub build: BuildData,
     pub variant: usize,
-    pub visible: bool,
+    // Older snapshots always include an explicit choice. An omitted field on
+    // a running session means keep the most recent F9 or tray choice.
+    pub visible: Option<bool>,
     #[serde(default)]
     pub affix_style: AffixStyle,
+}
+
+impl Selection {
+    /// Validate the desktop snapshot before resolving local choices. Returns
+    /// whether the caller needs to load a different guide.
+    pub(crate) fn prepare_update(
+        &mut self, current: &BuildData, key: &str, applied_revision: u64, active_variant: usize,
+    ) -> Result<bool, &'static str> {
+        self.build.validate_selection(self.variant)?;
+        let changed = self.build_key != key || self.build.class_name != current.class_name
+            || self.build.bd != current.bd
+            || self.build.source.as_ref().map(|s| (&s.channel, &s.revision))
+                != current.source.as_ref().map(|s| (&s.channel, &s.revision));
+        if !changed {
+            // A snapshot cannot add a variant to an unchanged guide identity.
+            if self.variant >= current.variants.len() { return Err("方案序号越界"); }
+            if self.revision == applied_revision {
+                // Re-reading a file after a transient error must not replay
+                // startup commands over newer hotkey or tray choices.
+                self.variant = active_variant;
+                self.visible = None;
+            }
+        }
+        Ok(changed)
+    }
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -67,6 +94,7 @@ pub struct DesktopStatus {
     pub bd: String,
     pub variant: usize,
     pub visible: bool,
+    pub visibility_requested: bool,
     pub state: OverlayState,
     pub game_class: Option<&'static str>,
     // Part of internal change detection even when class and state are
@@ -111,6 +139,8 @@ impl Snapshot {
                 OverlayState::ClassMismatch => Some("游戏职业与配装不符，请切换角色或配装"),
                 OverlayState::WaitingParagonClass => Some("尚未确认职业，打开角色面板后再回到巅峰盘"),
                 OverlayState::WaitingParagon => Some("巅峰盘定位中，可缩小视野露出盘边或接门"),
+                OverlayState::WaitingTree if current.game_class.is_none() =>
+                    Some("尚未确认职业，打开角色面板后再回到技能树"),
                 OverlayState::WaitingTree => Some("技能树正在定位"),
                 OverlayState::TreeUnavailable => Some("技能定位模板不可用"),
                 OverlayState::WaitingEquipment => Some("装备页等待悬停装备"),
@@ -341,8 +371,38 @@ mod tests {
     }
 
     fn status(state: OverlayState) -> DesktopStatus {
-        DesktopStatus { revision: 1, bd: "25BM".into(), variant: 1, visible: true,
+        DesktopStatus { revision: 1, bd: "25BM".into(), variant: 1, visible: true, visibility_requested: true,
             state, game_class: None, reset_character: false, error: None, affix_issue: None }
+    }
+
+    #[test]
+    fn desktop_refresh_preserves_f9_but_explicit_visibility_still_wins() {
+        let mut selection = serde_json::json!({
+            "revision":1,"build_key":"a","variant":0,
+            "build":{"bd":"test","title":"test","variants":[{"name":"a","totalPoints":0,"nodes":[]}]}
+        });
+        let mut mode = crate::runtime::Visibility::new(true);
+        mode.toggle();
+        for (command, requested) in [(None, false), (Some(true), true), (None, true), (Some(false), false)] {
+            if let Some(command) = command {
+                selection["visible"] = serde_json::json!(command);
+            } else {
+                selection.as_object_mut().unwrap().remove("visible");
+            }
+            let update: Selection = serde_json::from_value(selection.clone()).unwrap();
+            mode.apply_selection(update.visible);
+            assert_eq!(mode.requested(), requested);
+            mode.update(true, false);
+            let snapshot = Snapshot::next(DesktopStatus {
+                visible: mode.enabled(), visibility_requested: mode.requested(),
+                ..status(OverlayState::Idle)
+            }, None);
+            let wire = serde_json::to_value(snapshot).unwrap();
+            assert_eq!(wire["visible"], false);
+            assert_eq!(wire["visibility_requested"], requested);
+            mode.update(true, true);
+            assert_eq!(mode.enabled(), requested);
+        }
     }
 
     #[test]
@@ -354,23 +414,74 @@ mod tests {
         let mut session = DesktopSession::new(dir.clone());
         let plan = serde_json::json!({
             "revision":1, "build_key":"a", "variant":0, "visible":true,
-            "build":{"bd":"25BM","title":"test","variants":[{"name":"a","totalPoints":0,"nodes":[]}]}
+            "build":{"bd":"test","title":"test","variants":[
+                {"name":"a","totalPoints":0,"nodes":[]},
+                {"name":"b","totalPoints":0,"nodes":[]}
+            ]}
         });
         fs::write(&path, plan.to_string()).unwrap();
-        assert_eq!(session.poll().unwrap().build_key, "a");
+        let first = session.poll().unwrap();
+        assert_eq!(first.build_key, "a");
+        assert_eq!(first.visible, Some(true));
+        let mut visibility = crate::runtime::Visibility::new(first.visible.unwrap());
+        visibility.toggle(); // F9 while the first selection is active.
         // A missing file during replacement must also clear the cached mtime.
         fs::remove_file(&path).unwrap();
         session.next_poll = Instant::now();
         assert!(session.poll().is_none() && session.read_failed);
+        visibility.update(false, true);
         fs::write(&path, "{").unwrap();
         session.next_poll = Instant::now();
         assert!(session.poll().is_none() && session.read_failed);
         fs::write(&path, plan.to_string()).unwrap();
         session.next_poll = Instant::now();
-        assert_eq!(session.poll().unwrap().variant, 0);
+        let mut recovered = session.poll().unwrap();
         assert!(!session.read_failed);
+        // Alt+2 selected the second variant without rewriting selection.json.
+        assert!(!recovered.prepare_update(&first.build, &first.build_key, first.revision, 1).unwrap());
+        assert_eq!(recovered.variant, 1);
+        visibility.apply_selection(recovered.visible);
+        visibility.update(true, true);
+
+        // A new desktop command must still take effect after the recovery.
+        let mut next = plan;
+        next["revision"] = 2.into();
+        fs::write(&path, next.to_string()).unwrap();
+        session.selection_modified = None;
+        session.next_poll = Instant::now();
+        let mut command = session.poll().unwrap();
         fs::remove_file(&path).unwrap();
         fs::remove_dir(&dir).unwrap();
+        assert!(!visibility.enabled(), "re-reading the startup command undid F9");
+        assert!(!command.prepare_update(&first.build, &first.build_key, first.revision, 1).unwrap());
+        assert_eq!(command.variant, 0);
+        visibility.apply_selection(command.visible);
+        assert!(visibility.enabled());
+    }
+
+    #[test]
+    fn replay_never_hides_an_invalid_selection_or_carries_choices_to_another_guide() {
+        let snapshot = serde_json::json!({
+            "revision":1, "build_key":"a", "variant":0, "visible":false,
+            "build":{"bd":"Test","title":"test","class":"Barbarian",
+            "source":{"version":1,"revision":"r","channel":"A","catalogs":{},"issues":[]},
+            "variants":[
+                {"name":"a","totalPoints":0,"nodes":[],"source":{"number":1}},
+                {"name":"b","totalPoints":0,"nodes":[],"source":{"number":2}}
+            ]}
+        });
+        let current: BuildData = serde_json::from_value(snapshot["build"].clone()).unwrap();
+        let mut update: Selection = serde_json::from_value(snapshot).unwrap();
+        update.variant = 2;
+        assert!(update.prepare_update(&current, "a", 1, 1).is_err());
+        update.variant = 0;
+        update.build.bd = "test".into();
+        assert!(update.prepare_update(&current, "a", 1, 1).unwrap());
+        assert_eq!((update.variant, update.visible), (0, Some(false)));
+        update.build.bd = current.bd.clone();
+        update.build.source.as_mut().unwrap().channel = Some("B".into());
+        assert!(update.prepare_update(&current, "a", 1, 1).unwrap());
+        assert_eq!((update.variant, update.visible), (0, Some(false)));
     }
 
     #[test]

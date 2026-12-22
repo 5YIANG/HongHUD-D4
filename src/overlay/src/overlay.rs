@@ -11,7 +11,7 @@ use crate::character_class::CharacterClass;
 use crate::capture::WindowTarget;
 use crate::icon_rim::{IconRim, RimFrame, RimShape};
 use crate::matcher::{MatchResult, ViewKind};
-use crate::paragon::{Mark, MarkKind, ParagonView};
+use crate::paragon::{Mark, MarkKind};
 use windows::core::{w, Interface, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -200,7 +200,7 @@ pub struct Direct2DOverlay {
     cached_skill_font: Option<IDWriteTextFormat>,
     variant_names: Vec<String>,
     window_shown: bool,
-    pub visible: bool,
+    pub(crate) visibility: crate::runtime::Visibility,
     pub variant_idx: usize,
     pub num_variants: usize,
     pub(crate) hellwyrm: crate::hellwyrm::Layer,
@@ -209,7 +209,6 @@ pub struct Direct2DOverlay {
     target_card: target_card::Cache,
     always_show_details: bool,
     pub boss_notice: Option<BossBadge>,
-    pub(crate) talisman_plan: Option<std::sync::Arc<crate::talisman::Plan>>,
     pub detail_panel: Option<crate::matcher::RectI>,
     listening_for_alt: bool,
     listening_for_zoom: bool,
@@ -633,19 +632,26 @@ impl Direct2DOverlay {
     }
 
     pub fn composition_retry_due(&self) -> bool {
-        self.visible && (self.retry_at.is_some_and(|t| std::time::Instant::now() >= t)
+        self.visibility.enabled() && (self.retry_at.is_some_and(|t| std::time::Instant::now() >= t)
             || (self.card_plane && self.board_surface.as_ref().is_some_and(|s| s.card_retry_due())))
+    }
+
+    fn swap_render_target(&mut self) {
+        self.set_window_active(false);
+        // Direct2D bitmaps belong to the target that created them. A game
+        // restart can replace it without changing the size or item IDs.
+        self.prism_bitmaps.get_mut().clear();
+        self.target_card.target_changed();
+        let (rt, brushes) = self.other_target.as_mut().unwrap();
+        std::mem::swap(&mut self.d2d_rt, rt);
+        std::mem::swap(&mut self.brushes, brushes);
+        self.board_target_active = !self.board_target_active;
     }
 
     fn select_board_target(&mut self, want_board: bool, target: WindowTarget) {
         let resized = self.board_surface.as_ref().is_some_and(|s| s.bounds != target);
         if self.board_target_active && (!want_board || resized || self.board_unavailable) {
-            self.set_window_active(false);
-            let (rt, brushes) = self.other_target.as_mut().unwrap();
-            self.target_card.target_changed();
-            std::mem::swap(&mut self.d2d_rt, rt);
-            std::mem::swap(&mut self.brushes, brushes);
-            self.board_target_active = false;
+            self.swap_render_target();
         }
         if resized || self.board_unavailable {
             self.board_surface = None;
@@ -666,12 +672,7 @@ impl Direct2DOverlay {
             self.board_surface = Some(surface);
             self.other_target = Some((rt, brushes));
         }
-        self.set_window_active(false);
-        let (rt, brushes) = self.other_target.as_mut().unwrap();
-        self.target_card.target_changed();
-        std::mem::swap(&mut self.d2d_rt, rt);
-        std::mem::swap(&mut self.brushes, brushes);
-        self.board_target_active = true;
+        self.swap_render_target();
     }
 
     pub fn new(
@@ -810,7 +811,7 @@ impl Direct2DOverlay {
                 cached_skill_font: None,
                 variant_names,
                 window_shown: false,
-                visible: true,
+                visibility: crate::runtime::Visibility::new(true),
                 variant_idx: 0,
                 num_variants,
                 rim_records: Vec::new(),
@@ -821,7 +822,6 @@ impl Direct2DOverlay {
                 target_card: target_card::Cache::default(),
                 always_show_details: false,
                 boss_notice: None,
-                talisman_plan: None,
                 detail_panel: None,
                 listening_for_alt: false,
                 listening_for_zoom: false,
@@ -924,8 +924,8 @@ impl Direct2DOverlay {
 
     pub fn poll_events(&mut self, has_affix_tooltip: bool, can_cycle: bool) -> OverlayEvent {
         self.map_wheel = false;
-        self.listen_for_zoom(self.visible && self.hellwyrm.world_active());
-        self.listen_for_alt(can_cycle && self.visible && self.window_shown);
+        self.listen_for_zoom(self.visibility.enabled() && self.hellwyrm.world_active());
+        self.listen_for_alt(can_cycle && self.visibility.enabled() && self.window_shown);
         unsafe {
             let mut msg = MSG::default();
             let mut changed = false;
@@ -948,7 +948,7 @@ impl Direct2DOverlay {
                     let id = msg.wParam.0 as i32;
                     if id == HK_QUIT {
                         return OverlayEvent::Quit;
-                    } else if id == HK_AFFIX_DETAILS && self.visible && !self.always_show_details {
+                    } else if id == HK_AFFIX_DETAILS && self.visibility.enabled() && !self.always_show_details {
                         if has_affix_tooltip {
                             self.affix_details = !self.affix_details;
                             changed = true;
@@ -956,7 +956,7 @@ impl Direct2DOverlay {
                             affix_help = true;
                         }
                     } else if id == HK_TOGGLE {
-                        self.visible = !self.visible;
+                        self.visibility.toggle();
                         changed = true;
                     } else if id >= HK_VAR_BASE && id < HK_VAR_BASE + self.num_variants as i32 {
                         self.variant_idx = (id - HK_VAR_BASE) as usize;
@@ -1006,7 +1006,7 @@ impl Direct2DOverlay {
             );
         }
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-        let toggle_label: Vec<u16> = if self.visible {
+        let toggle_label: Vec<u16> = if self.visibility.requested() {
             "隐藏悬浮层 (F9)\0".encode_utf16().collect()
         } else {
             "显示悬浮层 (F9)\0".encode_utf16().collect()
@@ -1043,7 +1043,7 @@ impl Direct2DOverlay {
         if cmd == MENU_QUIT {
             OverlayEvent::Quit
         } else if cmd == MENU_TOGGLE {
-            self.visible = !self.visible;
+            self.visibility.toggle();
             OverlayEvent::Changed
         } else if cmd >= MENU_VAR_BASE && cmd < MENU_VAR_BASE + self.num_variants as u32 {
             self.variant_idx = (cmd - MENU_VAR_BASE) as usize;
@@ -1151,25 +1151,30 @@ impl Direct2DOverlay {
     #[cfg(test)]
     pub fn render(
         &mut self, build: &BuildData, m: &MatchResult, target: WindowTarget, frame: Option<&[u8]>,
-        paragon: Option<&ParagonView>, warplan: Option<&crate::warplan::WarplanView>,
+        paragon: Option<&crate::paragon::ParagonView>, warplan: Option<&crate::warplan::WarplanView>,
         expertise: Option<crate::expertise::View>, affixes: [Option<&AffixView>; 2], feedback: Feedback,
         game_class: Option<CharacterClass>,
     ) -> bool {
-        self.render_if(build, m, target, frame, paragon, warplan, expertise, affixes, feedback, game_class, || true)
+        let plan = feedback.talisman.and_then(|_| crate::talisman::Plan::new(build, self.variant_idx));
+        let content = crate::runtime::Display {
+            skill_drawer: frame.and_then(|pixels| crate::skill_progress::drawer::bounds(
+                &RimFrame { pixels, width: target.width, height: target.height }, m.view)),
+            pose: *m, paragon, warplan, expertise, affixes, feedback, talisman_plan: plan.as_ref(),
+        };
+        self.render_if(build, target, frame, &content, game_class, || true)
     }
 
     pub fn render_if(
-        &mut self, build: &BuildData, m: &MatchResult, target: WindowTarget, frame: Option<&[u8]>,
-        paragon: Option<&ParagonView>, warplan: Option<&crate::warplan::WarplanView>,
-        expertise: Option<crate::expertise::View>, affixes: [Option<&AffixView>; 2], feedback: Feedback,
+        &mut self, build: &BuildData, target: WindowTarget, frame: Option<&[u8]>,
+        content: &crate::runtime::Display<'_>,
         game_class: Option<CharacterClass>,
         mut authorize: impl FnMut() -> bool,
     ) -> bool {
         self.width = target.width as i32;
         self.height = target.height as i32;
         // Self-targeted pixel replays and explicit A benchmarks need the DC.
-        let live = self.visible && target.hwnd != self.hwnd && crate::card_mode() != crate::CardMode::Layered;
-        self.card_plane = live && self.affix_details && affixes[0].is_some();
+        let live = self.visibility.enabled() && target.hwnd != self.hwnd && crate::card_mode() != crate::CardMode::Layered;
+        self.card_plane = live && self.affix_details && content.affixes[0].is_some();
         self.select_board_target(live, target);
         // At most one redraw without the card visual, then one DC submission.
         for pass in 0..3 {
@@ -1179,7 +1184,7 @@ impl Direct2DOverlay {
                 return false;
             }
             self.retry_card = false;
-            if self.draw(build, m, target, frame, paragon, warplan, expertise, affixes, feedback, game_class, &mut authorize) {
+            if self.draw(build, target, frame, content, game_class, &mut authorize) {
                 return true;
             }
             if self.board_target_active && self.board_unavailable {
@@ -1192,22 +1197,23 @@ impl Direct2DOverlay {
     }
 
     fn draw(
-        &mut self, build: &BuildData, m: &MatchResult, target: WindowTarget, frame: Option<&[u8]>,
-        paragon: Option<&ParagonView>, warplan: Option<&crate::warplan::WarplanView>,
-        expertise: Option<crate::expertise::View>, affixes: [Option<&AffixView>; 2], feedback: Feedback,
+        &mut self, build: &BuildData, target: WindowTarget, frame: Option<&[u8]>,
+        content: &crate::runtime::Display<'_>,
         game_class: Option<CharacterClass>,
         authorize: &mut impl FnMut() -> bool,
     ) -> bool {
+        let crate::runtime::Display { pose, skill_drawer, paragon, warplan, expertise, affixes, feedback, talisman_plan } = *content;
+        let m = &pose;
         self.rim_records.clear();
-        let captions = paragon.filter(|_| self.visible)
+        let captions = paragon.filter(|_| self.visibility.enabled())
             .map(|view| view.captions(self.width, self.height)).unwrap_or_default();
 
         let font_px = (18.0 * m.scale).clamp(12.0, 24.0).round() as i32;
-        if warplan.is_some() && self.visible {
+        if warplan.is_some() && self.visibility.enabled() {
             self.ensure_skill_font((self.height / 80).clamp(11, 24));
-        } else if (paragon.is_some() || feedback.assignment.is_some()) && self.visible {
+        } else if (paragon.is_some() || feedback.assignment.is_some()) && self.visibility.enabled() {
             self.ensure_skill_font(15);
-        } else if self.visible && m.locked {
+        } else if self.visibility.enabled() && m.locked {
             self.ensure_skill_font(font_px);
         }
 
@@ -1247,20 +1253,20 @@ impl Direct2DOverlay {
             self.detail_panel = None;
             let mut hidden_details = 0;
             let mut skill_summary = None;
-            if let Some(view) = feedback.arsenal.filter(|_| self.visible) {
+            if let Some(view) = feedback.arsenal.filter(|_| self.visibility.enabled()) {
                 // Leave the option, the automatic label and the wheel hint unobstructed.
                 let brush = if view.matched { &self.brushes.green_ring } else { &self.brushes.gold_ring };
                 self.d2d_rt.FillRectangle(&D2D_RECT_F {
                     left: (view.x - 14) as f32, top: (view.y + 15) as f32,
                     right: (view.x + 14) as f32, bottom: (view.y + 18) as f32,
                 }, brush);
-            } else if let Some(view) = feedback.assignment.filter(|_| self.visible) {
+            } else if let Some(view) = feedback.assignment.filter(|_| self.visibility.enabled()) {
                 for (x, slot) in view.marks(variant) {
                     self.draw_label(&format!("目标{slot}"), crate::matcher::RectI {
                         x: x - 26, y: 1282, w: 52, h: 20,
                     }, &self.brushes.gold_ring);
                 }
-            } else if let Some(view) = feedback.talisman.filter(|_| self.visible) {
+            } else if let Some(view) = feedback.talisman.filter(|_| self.visibility.enabled()) {
                 for row in affixes.into_iter().flatten().filter(|v| v.talisman_summary.is_some())
                     .flat_map(|v| &v.rows)
                 {
@@ -1279,7 +1285,7 @@ impl Direct2DOverlay {
                         }, &self.brushes.gold_ring);
                     }
                 }
-            } else if let Some(view) = feedback.mercenary.filter(|_| self.visible) {
+            } else if let Some(view) = feedback.mercenary.filter(|_| self.visibility.enabled()) {
                 use crate::mercenary_panel::Mark;
                 for mark in view.marks().into_iter().flatten() {
                     let color = |matched| if matched { &self.brushes.cyan_ring } else { &self.brushes.gold_ring };
@@ -1293,13 +1299,13 @@ impl Direct2DOverlay {
                         }, color(matched), 2., None),
                     }
                 }
-            } else if let Some(view) = feedback.temper.filter(|_| self.visible) {
+            } else if let Some(view) = feedback.temper.filter(|_| self.visibility.enabled()) {
                 for (x, y, width) in view.lines() {
                     self.d2d_rt.FillRectangle(&D2D_RECT_F {
                         left: x as f32, top: y as f32, right: (x + width) as f32, bottom: (y + 3) as f32,
                     }, &self.brushes.gold_ring);
                 }
-            } else if let Some(view) = paragon.filter(|_| self.visible) {
+            } else if let Some(view) = paragon.filter(|_| self.visibility.enabled()) {
                 let c = view.clip;
                 self.d2d_rt.PushAxisAlignedClip(
                     &D2D_RECT_F {
@@ -1328,17 +1334,17 @@ impl Direct2DOverlay {
                     );
                 }
             } else if let Some(((x, y, width), matched)) = expertise.map(|v| (v.line(), v.matched()))
-                .or_else(|| feedback.shards.map(|v| (v.line(), v.matched()))).filter(|_| self.visible)
+                .or_else(|| feedback.shards.map(|v| (v.line(), v.matched()))).filter(|_| self.visibility.enabled())
             {
                 let brush = if matched { &self.brushes.green_ring } else { &self.brushes.gold_ring };
                 self.d2d_rt.FillRectangle(&D2D_RECT_F {
                     left: x as f32, top: y as f32, right: (x + width) as f32, bottom: (y + 3) as f32,
                 }, brush);
-            } else if let Some(view) = warplan.filter(|_| self.visible) {
+            } else if let Some(view) = warplan.filter(|_| self.visibility.enabled()) {
                 for mark in &view.marks {
                     self.draw_warplan_mark(mark);
                 }
-            } else if self.visible && affix_view.is_some() {
+            } else if self.visibility.enabled() && affix_view.is_some() {
                 if let [Some(a), Some(b)] = affixes {
                     let (left,right) = if a.tooltip_header().x < b.tooltip_header().x { (a,b) } else { (b,a) };
                     for (position,(index,name,core)) in left.stats.iter().enumerate() {
@@ -1357,7 +1363,7 @@ impl Direct2DOverlay {
                         Err(hidden) => hidden_details = hidden,
                     }
                 }
-            } else if paragon.is_none() && self.visible && m.locked && variant.unmatched == 0 {
+            } else if paragon.is_none() && self.visibility.enabled() && m.locked && variant.unmatched == 0 {
                 let mut pushed_clip = false;
                 if let Some(c) = m.clip_rect {
                     self.d2d_rt.PushAxisAlignedClip(
@@ -1381,11 +1387,13 @@ impl Direct2DOverlay {
                     let mut mouse = POINT::default();
                     let cursor = GetCursorPos(&mut mouse).is_ok().then(|| target.local_pointer(mouse.x, mouse.y));
                     let mut labels = skill_captions::Captions::new(build, self.variant_idx, m, target);
+                    if let Some(drawer) = skill_drawer { labels.reserve(drawer); }
                     for node in &variant.nodes {
                         let shape = RimShape::for_node(node);
                         let (x, y) = m.canvas_to_screen(node.x, node.y);
                         let nominal = shape.nominal_rim(x, y, m.scale);
-                        let visible = node_in_view(nominal, m.clip_rect, target);
+                        let visible = node_in_view(nominal, m.clip_rect, target)
+                            && !skill_drawer.is_some_and(|rect| skill_captions::covered(nominal, rect));
                         let located = if visible {
                             frame.locate_skill(shape, x, y, m.scale).or_else(|| {
                                 progress.as_ref()?.recover_square(&frame, node, x, y, m.scale)
@@ -1437,7 +1445,9 @@ impl Direct2DOverlay {
                     ViewKind::None => &[],
                 };
                 let (width, height) = (self.width as f32, self.height as f32);
-                for &[left, top, right, bottom] in fixed_controls {
+                let drawer = skill_drawer.map(|r| [r.x as f32 / width, r.y as f32 / height,
+                    (r.x + r.w) as f32 / width, (r.y + r.h) as f32 / height]);
+                for [left, top, right, bottom] in fixed_controls.iter().copied().chain(drawer) {
                     self.d2d_rt.PushAxisAlignedClip(
                         &D2D_RECT_F {
                             left: left * width,
@@ -1459,8 +1469,7 @@ impl Direct2DOverlay {
                 Some(site @ ("Maxroll" | "D4Builds" | "Mobalytics" | "InfinityBuilds")) => site,
                 _ => build.bd.as_str(),
             };
-            let status = if self.visible && worms.visible() {
-                self.draw_hellwyrms(worms);
+            let status = if self.visibility.enabled() && worms.visible() {
                 let map = if worms.mini { "小地图" } else { "大地图" };
                 if worms.arrow.is_some() {
                     format!("地狱狂潮 · {}  |  箭头指向最近的蠕虫候选点  ·  F9 隐藏", worms.zone)
@@ -1498,7 +1507,7 @@ impl Direct2DOverlay {
                 format!("{}  |  {} · {}", view.summary, guide, variant.name)
             } else if let Some(summary) = feedback.assignment.and_then(|v| v.summary(variant)) {
                 format!("{summary}  |  {} · {}", guide, variant.name)
-            } else if let Some((view, plan)) = feedback.talisman.zip(self.talisman_plan.as_ref()) {
+            } else if let Some((view, plan)) = feedback.talisman.zip(talisman_plan) {
                 let cards = affixes.map(|v| v.and_then(|card| card.talisman_summary.as_deref()));
                 let status = plan.card_summary(view, cards, feedback.cards, feedback.issue);
                 format!("{status}  |  {} · {}", guide, variant.name)
@@ -1541,7 +1550,7 @@ impl Direct2DOverlay {
                     class_label(class.id())
                 )
             } else {
-                format!("洪哥暗黑4助手 · {} | 等待识别游戏职业 · F9隐藏", variant.name)
+                format!("洪哥暗黑4助手 · {} | 请打开角色面板确认职业 · F9隐藏", variant.name)
             };
 
             let status = single_line(&status, self.width - 68);
@@ -1563,10 +1572,16 @@ impl Direct2DOverlay {
                 })
                 .unwrap_or_else(|| status.chars().count() as f32 * 13.0);
             let mut pill_w = (text_w + 40.0).clamp(160.0, (self.width - 28).max(160) as f32);
-            let (mut top, mut bottom) = (12.0, 40.0);
+            let bounds = feedback.status_bounds(pill_w.ceil() as i32, self.detail_panel, self.width);
+            let badge = self.place_boss(feedback.bounds, bounds);
+            if self.visibility.enabled() && worms.visible() {
+                self.draw_hellwyrms(worms, badge);
+            }
             {
-                let left = 14.0;
-                let available = feedback.status_width(pill_w.ceil() as i32);
+                let left = bounds.x as f32;
+                let top = bounds.y as f32;
+                let bottom = (bounds.y + bounds.h) as f32;
+                let available = bounds.w;
                 if pill_w > available as f32 {
                     let key = if self.always_show_details && hidden_details > 0 { format!(" 另{hidden_details}条") }
                         else if self.always_show_details { String::new() }
@@ -1577,7 +1592,6 @@ impl Direct2DOverlay {
                     let compact = if available < 120 {
                         if feedback.cards.contains(&crate::affix::CardStatus::Reading) { "读取" } else { "对照" }.to_owned()
                     } else {
-                        (top, bottom) = (4.0, 48.0);
                         feedback.comparison_status(
                             available, affixes.map(|v| v.and_then(AffixView::item_power)),
                             if available >= 176 { &key } else { "" },
@@ -1603,7 +1617,7 @@ impl Direct2DOverlay {
                     .DrawRoundedRectangle(&pill_rect, &self.brushes.hud_border, 1.2, None);
                 let fg = if (worms.visible() || m.locked || paragon.is_some_and(|p| p.visible_marks(self.width, self.height).next().is_some() || !p.controls.is_empty())
                     || affixes.into_iter().flatten().any(|view| !view.rows.is_empty()
-                        || !view.sockets.marks.is_empty() || view.power_matches())) && self.visible
+                        || !view.sockets.marks.is_empty() || view.power_matches())) && self.visibility.enabled()
                 {
                     &self.brushes.hud_locked
                 } else {
@@ -1626,10 +1640,18 @@ impl Direct2DOverlay {
                 );
             }
 
-            if let Some(badge) = self.boss_notice.filter(|_| self.visible) {
+            if let Some(badge) = badge {
                 self.draw_boss(badge);
             }
-            if self.d2d_rt.EndDraw(None, None).is_err() {
+            if let Err(error) = self.d2d_rt.EndDraw(None, None) {
+                #[cfg(test)]
+                eprintln!("EndDraw failed (composed={}): {error:?}", self.board_target_active);
+                if error.code() == windows::Win32::Foundation::D2DERR_WRONG_RESOURCE_DOMAIN {
+                    crate::telemetry::count("render_wrong_resource_domain");
+                    self.prism_bitmaps.get_mut().clear();
+                    self.target_card.target_changed();
+                }
+                if !self.board_target_active { crate::telemetry::count("dc_end_draw_failed"); }
                 self.equipment_dc = EquipmentDc::default();
                 if self.board_target_active { self.composition_failed("composition_end_draw_failed"); }
                 return false;
@@ -1875,9 +1897,9 @@ impl Direct2DOverlay {
         Ok(rect)
     }
 
-    unsafe fn draw_hellwyrms(&self, marks: &crate::hellwyrm::Marks) {
+    unsafe fn draw_hellwyrms(&self, marks: &crate::hellwyrm::Marks, badge: Option<boss_badge::Placement>) {
         if let Some(vertices) = marks.arrow {
-            let vertices = if marks.mini { self.minimap_arrow(vertices) } else { vertices };
+            let vertices = badge.filter(|_| marks.mini).map_or(vertices, |p| p.minimap_arrow(vertices));
             let [a, b, c] = vertices.map(|(x,y)| D2D_POINT_2F { x:x as f32, y:y as f32 });
             let stroke = (marks.radius as f32 * 0.55).max(2.0);
             for (brush, width) in [(&self.brushes.badge_bg, stroke+3.), (&self.brushes.gold_ring, stroke)] {

@@ -30,10 +30,38 @@ fn classify(f: &Frame<'_>) -> Scene {
     scene::classify(f, ClassFrame::new(f.pixels, f.width, f.height).unwrap())
 }
 
+#[test]
+fn tall_cards_need_the_selected_tab_and_both_visible_wheel_ornaments() {
+    for suffix in ["-ancestral", "-ancestral-star"] {
+        let img = wheel(suffix);
+        let f = frame(&img);
+        assert_eq!(classify(&f), Scene::Talisman);
+        assert_eq!(example().read(&f).unwrap().locks, 0);
+        // The same popup also covers the character title. No remembered
+        // page or isolated tab is enough to continue reading it.
+        for (x, y, w, h) in [(2345, 376, 72, 69), (2270, 831, 92, 53), (2260, 896, 50, 55)] {
+            let mut covered = img.clone();
+            for i in x..x + w {
+                for j in y..y + h {
+                    covered.get_pixel_mut(i, j).0 = [0; 4];
+                }
+            }
+            let f = frame(&covered);
+            if tab(&f) {
+                assert_eq!(classify(&f), Scene::Unknown);
+            }
+            assert_ne!(classify(&f), Scene::Talisman);
+            assert_ne!(classify(&f), Scene::Equipment);
+            assert!(example().read(&f).is_none());
+        }
+    }
+    assert_eq!(classify(&frame(&wheel("-unique"))), Scene::Talisman);
+}
+
 fn example() -> Plan {
     Plan {
         seal: Some("封印甲".into()),
-        charms: vec!["神符乙".into()],
+        charms: vec![("神符乙".into(), Some("Set".into()))],
         groups: "神符乙".into(),
         partial: false,
     }

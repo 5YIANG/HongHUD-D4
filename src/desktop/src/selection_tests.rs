@@ -384,6 +384,22 @@ fn sample() -> Value {
 }
 
 #[test]
+fn selection_refresh_does_not_send_an_accidental_show_command() {
+    let home = TestHome::new();
+    let mut engine = home.engine();
+    let mut build = sample();
+    engine.publish(&build, 0, true).unwrap();
+    assert_eq!(home.selection()["visible"], true);
+    build["coreAffixes"] = json!(["力量"]);
+    for (variant, new) in [(0, false), (1, false), (0, true)] {
+        engine.publish(&build, variant, new).unwrap();
+        let snapshot = home.selection();
+        assert_eq!(snapshot["variant"], variant);
+        assert!(snapshot.get("visible").is_none());
+    }
+}
+
+#[test]
 fn shelf_migrates_legacy_stars_before_the_first_selection_write() {
     let home = TestHome::new();
     let h = &home.0;

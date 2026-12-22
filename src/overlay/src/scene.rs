@@ -106,8 +106,9 @@ const RULES: &[&[Rule]] = &[
         any: &[],
         exclude: &[],
         detect: |frame| {
-            if crate::talisman::page(frame) { Some(Scene::Talisman) }
-            else { crate::talisman::tab(frame).then_some(Scene::Unknown) }
+            let selected = crate::talisman::tab(frame);
+            if crate::talisman::page(frame, selected) { Some(Scene::Talisman) }
+            else { selected.then_some(Scene::Unknown) }
         },
     }, Rule {
         // An unrecognised tab body must not fall through to gear-column OCR.

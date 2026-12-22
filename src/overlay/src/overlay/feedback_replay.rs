@@ -39,6 +39,24 @@ fn offscreen_smith_feedback() {
         width: 1024,
         height: 576,
     };
+    // A fading focus can leave the equipped card alone at the top left.
+    // Check the actual status background, including its return to full width.
+    let worn = crate::matcher::RectI { x: 144, y: 0, w: 213, h: 450 };
+    for present in [false, true, false] {
+        let current = if present {
+            Feedback {
+                cards: [CardStatus::Absent, CardStatus::Reading],
+                bounds: [None, Some(worn)],
+                ..Default::default()
+            }
+        } else { Feedback::default() };
+        assert!(overlay.render(&build, &MatchResult::idle(0.), window, None, None, None, None,
+            [None; 2], current, None));
+        let painted = |x| unsafe { GetPixel(overlay.mem_dc, x, 22).0 != 0 };
+        assert!(painted(25));
+        assert_eq!(painted(worn.x + 2), !present);
+    }
+    overlay.set_window_active(false);
     let check = || unsafe {
         let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         for flag in [WS_EX_TRANSPARENT, WS_EX_NOACTIVATE, WS_EX_LAYERED] {
@@ -81,6 +99,30 @@ fn offscreen_smith_feedback() {
     };
     println!("changed={states:?} summary={}", feedback.summary());
     let views = scanner.views();
+    // A game restart changes HWND even if its position and dimensions match.
+    // Keep the same recognized rows so both targets need the very same icons.
+    if crate::card_mode() != crate::CardMode::Layered {
+        let mut hud = Direct2DOverlay::layer(1024, 576, vec![build.variants[0].name.clone()]).unwrap();
+        let second = Direct2DOverlay::layer(1024, 576, vec![]).unwrap();
+        let restarted = WindowTarget { hwnd: second.hwnd, ..window };
+        let paint = |hud: &mut Direct2DOverlay, target| {
+            assert!(hud.render(&build, &MatchResult::idle(0.0), target, None, None, None,
+                None, views, feedback, None), "equipment submission failed on {target:?}");
+            assert!(!hud.prism_bitmaps.borrow().is_empty());
+        };
+        paint(&mut hud, window);
+        assert!(hud.composited_board());
+        paint(&mut hud, restarted);
+        assert!(hud.composited_board());
+        paint(&mut hud, WindowTarget { width: 1100, ..restarted });
+        assert!(hud.composited_board());
+        hud.composition_failed("test_device_loss");
+        paint(&mut hud, restarted);
+        assert!(!hud.composited_board());
+        hud.retry_at = Some(Instant::now());
+        paint(&mut hud, restarted);
+        assert!(hud.composited_board());
+    }
     for (view, expected) in views.into_iter().zip([2, 4]) {
         let view = view.unwrap();
         assert_eq!(view.rows.len(), expected);
@@ -133,7 +175,7 @@ fn offscreen_smith_feedback() {
     draw(&mut overlay);
     assert_eq!(unsafe { GetPixel(overlay.mem_dc, x, y) }.0, before);
     hotkey(&mut overlay, HK_TOGGLE);
-    assert!(!feedback.visible_in(crate::Scene::Equipment, overlay.visible, false));
+    assert!(!feedback.visible_in(crate::Scene::Equipment, overlay.visibility.enabled(), false));
     overlay.set_window_active(false);
     assert!(!overlay.window_shown);
     hotkey(&mut overlay, HK_TOGGLE);

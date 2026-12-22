@@ -18,7 +18,7 @@ fn offscreen_talisman_locks_withdraw_on_bag() {
     )
     .unwrap();
     layer.variant_idx = variant;
-    layer.talisman_plan = Plan::new(&build, variant).map(std::sync::Arc::new);
+    let plan = Plan::new(&build, variant).unwrap();
     let target = WindowTarget {
         hwnd: layer.hwnd,
         left: -30000,
@@ -40,7 +40,7 @@ fn offscreen_talisman_locks_withdraw_on_bag() {
             width: 2560,
             height: 1440,
         };
-        let talisman = layer.talisman_plan.as_ref().unwrap().read(&f);
+        let talisman = plan.read(&f);
         assert!(talisman.is_some());
         assert!(layer.render(
             &build,

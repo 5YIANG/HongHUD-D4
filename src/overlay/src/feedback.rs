@@ -144,12 +144,34 @@ impl Feedback {
         })
     }
 
-    // Keep the status in the client area's upper left even for tall comparisons.
-    pub fn status_width(self, pill: i32) -> i32 {
-        let Some((left, _, top, _)) = self.card_edges().filter(|_| self.bounds[1].is_some()) else {
-            return pill;
-        };
-        if top >= 52 { pill } else { pill.min((left - 20).max(46)) }
+    // Native cards can be aligned above the usual 52px clearance. First
+    // try lifting the one-line status, then use the compact comparison.
+    pub fn status_bounds(self, pill: i32, detail: Option<RectI>, width: i32) -> RectI {
+        let mut status = RectI { x: 14, y: 12, w: pill, h: 28 };
+        let cards = [
+            self.card_edges().map(|(left, right, top, _)| (left, right, top)),
+            detail.map(|r| (r.x, r.x + r.w, r.y)),
+        ];
+        let top = cards.into_iter().flatten()
+            .filter(|&(left, _, _)| left < pill + 20)
+            .map(|(_, _, y)| y).min().unwrap_or(52);
+        if top >= 44 { return status; }
+        status.y = 4;
+        if top >= 36 { return status; }
+        let mut left = width;
+        let mut right = 0;
+        for (l, r, _) in cards.into_iter().flatten().filter(|c| c.2 < 52) {
+            left = left.min(l);
+            right = right.max(r);
+        }
+        let mut available = left - 20;
+        if available < 46 && width - right >= 66 {
+            status.x = right + 6;
+            available = width - right - 20;
+        }
+        status.w = pill.min(available.max(46));
+        if status.w < pill && status.w >= 120 { status.h = 44; }
+        status
     }
 
     pub fn comparison_status(
@@ -175,15 +197,19 @@ impl Feedback {
             text
         };
         let focus = row(0, "焦点", key);
+        if self.cards[1] == CardStatus::Absent { return focus; }
         let worn = row(1, "已装", if cycle { " Alt 切换" } else { "" });
+        if self.cards[0] == CardStatus::Absent { return worn; }
         format!("{focus}\n{worn}")
     }
 
     fn card_edges(self) -> Option<(i32, i32, i32, i32)> {
-        let focus = self.bounds[0]?;
+        // The equipped rail may be the only one still visible during a fade.
+        let mut cards = self.bounds.into_iter().flatten();
+        let first = cards.next()?;
         let (mut left, mut right, mut top, mut bottom) =
-            (focus.x, focus.x + focus.w, focus.y, focus.y + focus.h);
-        if let Some(other) = self.bounds[1] {
+            (first.x, first.x + first.w, first.y, first.y + first.h);
+        if let Some(other) = cards.next() {
             left = left.min(other.x);
             right = right.max(other.x + other.w);
             top = top.min(other.y);
@@ -192,7 +218,7 @@ impl Feedback {
         if let Some(edges) = self.body_edges {
             left = left.min(edges.left);
             right = right.max(edges.right);
-            top = top.min(edges.left_top.min(edges.right_top) - focus.w / 8);
+            top = top.min(edges.left_top.min(edges.right_top) - first.w / 8);
         }
         Some((left, right, top, bottom))
     }
@@ -232,6 +258,7 @@ impl Feedback {
     // The HUD font is fixed at 13px. Narrow the panel before losing a
     // column beside the cards, then try the spaces above and below.
     pub fn detail_space(self, screen: (i32, i32)) -> Option<(i32, i32)> {
+        self.bounds[0]?;
         let (width, height) = screen;
         let (left, right, top, bottom) = self.card_edges()?;
         let limit = height * 7 / 8;
@@ -438,21 +465,54 @@ mod tests {
             ([card(66, 15, 225), card(262, 19, 228)], 46),
         ] {
             let mut f = Feedback { bounds, cards: [Reading, NoMatch], ..Default::default() };
-            let w = f.status_width(500);
+            let w = f.status_bounds(500, None, 1152).w;
             assert_eq!(w, gutter);
             assert!(!f.overlaps(RectI { x: 14, y: 4, w, h: 44 }));
             assert_eq!(f.comparison_status(w, [None; 2], "", false), "焦点 读取中\n已装 无命中");
             f.cards = [Unknown, NoTarget];
             assert_eq!(f.comparison_status(w, [None; 2], "", false), "焦点 无法判断\n已装 无目标");
             f.bounds[1] = None;
-            assert_eq!(f.status_width(500), 500);
+            f.cards = [Reading, Absent];
+            let single = f.status_bounds(500, None, 1152);
+            assert!(!f.overlaps(single));
+            assert_eq!(f.comparison_status(single.w, [None; 2], "", false), "焦点 读取中");
         }
         for (x, y) in [(100, 90), (720, 0)] {
             let f = Feedback { bounds: [card(x, y, 260), card(x + 270, y, 260)], ..Default::default() };
-            assert_eq!(f.status_width(500), 500);
+            assert_eq!(f.status_bounds(500, None, 1440).w, 500);
         }
         let f = Feedback { bounds: [card(192, 0, 325), card(518, 0, 325)], ..Default::default() };
-        assert_eq!(f.status_width(500), 172);
+        assert_eq!(f.status_bounds(500, None, 1440).w, 172);
+    }
+
+    #[test]
+    fn status_avoids_the_equipped_card_after_the_focus_disappears() {
+        let worn = RectI { x: 192, y: 0, w: 325, h: 500 };
+        let feedback = Feedback {
+            bounds: [None, Some(worn)],
+            cards: [Absent, Reading],
+            ..Default::default()
+        };
+        let status = feedback.status_bounds(500, None, 1440);
+        assert!(!feedback.overlaps(status), "{status:?}");
+        assert_eq!(status.w, 172);
+        assert_eq!(feedback.comparison_status(status.w, [None; 2], "", false), "已装 读取中");
+        assert!(feedback.detail_space((1440, 810)).is_none());
+        assert!(feedback.details((1440, 810), (240, 320)).is_none());
+    }
+
+    #[test]
+    fn status_keeps_the_native_target_title_clear_on_either_side() {
+        let f = Feedback::default();
+        let left = RectI { x: 277, y: 30, w: 423, h: 568 };
+        let compact = f.status_bounds(700, Some(left), 2048);
+        assert_eq!((compact.x + compact.w, compact.h), (271, 44));
+        let lifted = f.status_bounds(700, Some(RectI { y: 38, ..left }), 2560);
+        assert_eq!((lifted.y + lifted.h, lifted.w), (32, 700));
+        let edge = f.status_bounds(700, Some(RectI { x: 22, ..left }), 2048);
+        assert!(edge.x >= 22 + left.w + 6);
+        let right = RectI { x: 1445, ..left };
+        assert_eq!(f.status_bounds(700, Some(right), 2048), f.status_bounds(700, None, 2048));
     }
 
     #[test]

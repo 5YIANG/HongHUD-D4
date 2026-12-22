@@ -108,7 +108,8 @@ impl Direct2DOverlay {
             probes.push((x - marks.radius, y));
             probes.push((x + marks.radius, y));
         }
-        if let Some([a, b, c]) = marks.arrow.map(|arrow| hud.minimap_arrow(arrow)) {
+        let badge = hud.place_boss([None; 2], Default::default()).unwrap();
+        if let Some([a, b, c]) = marks.arrow.map(|arrow| badge.minimap_arrow(arrow)) {
             for (x, y) in [a, c] {
                 probes.push(((x + b.0) / 2, (y + b.1) / 2));
             }
@@ -125,7 +126,7 @@ impl Direct2DOverlay {
         for &(x, y) in &probes {
             assert!(visible(&hud, x, y), "missing marker at {x},{y}");
         }
-        hud.visible = false;
+        hud.visibility.request(false);
         draw(&mut hud);
         for (x, y) in probes {
             assert!(!visible(&hud, x, y), "hidden marker at {x},{y}");

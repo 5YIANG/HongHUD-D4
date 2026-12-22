@@ -27,6 +27,26 @@ function panel() {
   return {context, elements, messages};
 }
 
+test('status separates missing guidance, invalid selection and an explicit F9 choice', () => {
+  const {context, elements} = panel();
+  vm.runInNewContext("build = {variants:[{nodes:[],gearAffixes:[]}]}; stateId.Idle = 'idle'", context);
+  const paused = {variant:0, state:'idle', visible:false};
+  context.runtime({...paused, visibility_requested:true});
+  assert.match(elements.engine.textContent, /切换方案/);
+  assert.equal(elements.visibility.textContent, '高亮暂不可用');
+  assert.equal(elements.byline.hidden, true);
+  context.runtime({...paused, error:'选择不可用', visibility_requested:true});
+  assert.equal(elements.engine.textContent, '选择不可用');
+  assert.equal(elements.byline.hidden, true);
+  for (const status of [paused, {...paused, visibility_requested:false}]) {
+    context.runtime(status);
+    assert.match(elements.engine.textContent, /F9/);
+    assert.equal(elements.visibility.textContent, '高亮已隐藏');
+  }
+  context.runtime({...paused, visible:true, visibility_requested:true});
+  assert.equal(elements.visibility.textContent, '高亮已开启');
+});
+
 test('guide directory links open externally without submitting the import form', () => {
   const {elements, messages} = panel();
   const href = 'https://infinitybuilds.gg/zh/builds';

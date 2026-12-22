@@ -12,6 +12,7 @@ pub struct SkillSearch {
     stamp: Option<Stamp>,
     reanchor: bool,
     sent_reanchor: bool,
+    waiting_class: bool,
 }
 
 impl SkillSearch {
@@ -22,6 +23,7 @@ impl SkillSearch {
             stamp: None,
             reanchor: false,
             sent_reanchor: false,
+            waiting_class: false,
         })
     }
 
@@ -29,6 +31,7 @@ impl SkillSearch {
         self.worker.invalidate();
         self.backoff.reset();
         self.stamp = None;
+        self.waiting_class = false;
         self.reanchor = false;
     }
 
@@ -58,6 +61,7 @@ impl SkillSearch {
     }
 
     pub fn recovered_tracking(&mut self) {
+        self.waiting_class = false;
         self.backoff.reset();
         if !self.sent_reanchor && !self.worker.ready() {
             self.worker.invalidate();
@@ -71,12 +75,16 @@ impl SkillSearch {
     ) -> Option<(MatchResult, Vec<u8>)> {
         match self.worker.poll()? {
             Some((solved, matched, pixels)) => {
+                self.waiting_class = false;
                 self.backoff.reset();
                 matcher.take_lock(solved);
                 Some((matched, pixels))
             }
             None => {
                 if !self.sent_reanchor {
+                    // A stationary tree without distinctive hubs cannot supply new
+                    // class evidence. A new scene, drag, class or stamp resets this.
+                    self.waiting_class = matcher.needs_class_evidence();
                     self.backoff.failed(now);
                 }
                 None
@@ -97,6 +105,7 @@ impl SkillSearch {
     ) {
         let reanchor = self.reanchor && matcher.has_reference();
         if !self.worker.ready()
+            || (self.waiting_class && matcher.needs_class_evidence() && !reanchor)
             || (!reanchor && (!unlocked || dragging || !self.backoff.ready(now)))
         {
             return;
@@ -126,6 +135,8 @@ impl SkillSearch {
                 "skill_reanchor"
             } else if matched.is_some() {
                 "skill_cold"
+            } else if matcher.needs_class_evidence() {
+                "skill_waiting_class"
             } else {
                 "skill_failed_search"
             };

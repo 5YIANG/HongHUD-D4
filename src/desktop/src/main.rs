@@ -166,7 +166,10 @@ impl Engine {
         }
         let revision = self.revision + 1;
         let key = if new { revision } else { self.key };
-        let s = json!({"revision":revision,"build_key":key.to_string(),"build":b,"variant":i,"visible":true,"affix_style":"wash"});
+        // A guide edit or selection is not a visibility command. Once running,
+        // the overlay owns F9/tray changes, including ones not yet reported.
+        let mut s = json!({"revision":revision,"build_key":key.to_string(),"build":b,"variant":i,"affix_style":"wash"});
+        if self.revision == 0 { s["visible"] = json!(true); }
         atomic(&self.session.join("selection.json"), &s)?;
         self.revision = revision;
         self.key = key;

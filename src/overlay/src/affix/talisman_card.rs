@@ -53,6 +53,14 @@ fn plain_charm(role: &str) -> bool {
     matches!(role, "魔法神符" | "稀有神符")
 }
 
+fn charm_quality(role: &str) -> Option<&'static str> {
+    match role {
+        "套装神符" | "先祖套装神符" => Some("Set"),
+        "暗金神符" => Some("Unique"),
+        _ => None,
+    }
+}
+
 struct Reading {
     name: String,
     role: String,
@@ -76,7 +84,7 @@ fn read(lines: &[Line]) -> Option<Reading> {
             return None;
         }
         let text = compact(&l.text);
-        (text == "套装神符" || plain_charm(&text) || text.ends_with("赫拉迪姆封印"))
+        (charm_quality(&text).is_some() || plain_charm(&text) || text.ends_with("赫拉迪姆封印"))
             .then_some((text, l.rect))
     }))?;
     let near = |r: RectI| (r.x - kind.x).abs() <= 18;
@@ -86,8 +94,14 @@ fn read(lines: &[Line]) -> Option<Reading> {
         .collect();
     titles.sort_by_key(|l| l.rect.y);
     let title_rect = titles.first()?.rect;
+    // A set member's trailing glyph or star may wrap onto a line that
+    // OCR correctly omits. The name must still occur in this card's full
+    // member list, in addition to its independent heading and count.
+    let set = charm_quality(&role) == Some("Set");
+    let gap = kind.y - titles.last()?.rect.y;
+    let wrapped_icon = set && titles.len() == 1 && (76..=100).contains(&gap);
     if titles.len() > 2
-        || !(36..=66).contains(&(kind.y - titles.last()?.rect.y))
+        || (!wrapped_icon && !(36..=66).contains(&gap))
         || (titles.len() == 2 && !(29..=52).contains(&(titles[1].rect.y - title_rect.y)))
     {
         return None;
@@ -110,7 +124,7 @@ fn read(lines: &[Line]) -> Option<Reading> {
         evidence.push(line.rect);
     }
 
-    let detail = if role == "套装神符" {
+    let detail = if set {
         let count = one(lines.iter().filter(|l| {
             near(l.rect) && l.rect.y > power_line.rect.y && set_count(&compact(&l.text)).is_some()
         }))?;
@@ -137,7 +151,9 @@ fn read(lines: &[Line]) -> Option<Reading> {
             let raw = if raw.starts_with(group) {
                 &raw
             } else {
-                raw.strip_prefix(['一', '-', '·', '—'])?
+                // The list arrow can be merged with its bullet (一·).
+                raw.strip_prefix("一·")
+                    .or_else(|| raw.strip_prefix(['一', '-', '·', '—']))?
             };
             let item = member(raw, group)?;
             if members.contains(&item) || !(21..=55).contains(&(line.rect.y - previous)) {
@@ -156,6 +172,14 @@ fn read(lines: &[Line]) -> Option<Reading> {
         name = expected;
         evidence.extend([heading.rect, count.rect]);
         format!("套装 {n}/{total}")
+    } else if charm_quality(&role) == Some("Unique") {
+        // No member list to corroborate an incomplete or decorated name.
+        if name.chars().count() < 2 || !name.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+            || name.ends_with("神符") || name.ends_with("封印")
+        {
+            return None;
+        }
+        role.clone()
     } else if plain_charm(&role) {
         // No independent member listing. Keep the literal title, quality
         // and item power only. A quality line alone is not a title.
@@ -163,7 +187,7 @@ fn read(lines: &[Line]) -> Option<Reading> {
         if prefix.chars().count() < 2
             || !prefix.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
             || plain_charm(&name)
-            || name == "套装神符"
+            || charm_quality(&name).is_some()
         {
             return None;
         }
@@ -227,7 +251,9 @@ pub(super) fn finish(job: &ScanJob, lines: &[Line], plan: &Plan) -> ScanOutcome 
     let identity = if r.equipped { "已装" } else { "卡面" };
     let mut summary = format!("{identity} · {} · {} · {}", r.name, r.power, r.detail);
     let mut rows = Vec::new();
-    if r.role == "套装神符" && plan.charms.contains(&r.name) {
+    if charm_quality(&r.role).is_some_and(|quality| {
+        plan.charms.iter().any(|(name, q)| name == &r.name && q.as_deref() == Some(quality))
+    }) {
         rows.push(RectI {
             x: r.title_rect.x - 8,
             w: 4,
@@ -314,6 +340,64 @@ mod tests {
             (50, 391, "甲乙（1/2）"),
         ])
     }
+    #[test]
+    fn ancestral_set_still_needs_all_members_and_a_corroborated_title() {
+        let mut card = members();
+        card[2].text = "先祖套装神符".into();
+        card[6].text = "一·甲乙之丙丁".into();
+        let r = read(&card).unwrap();
+        assert_eq!(r.name, "甲乙之丙丁");
+        assert_eq!(r.role, "先祖套装神符");
+        card[0].rect.y -= 28;
+        card[1].rect.y -= 37;
+        assert_eq!(read(&card).unwrap().name, r.name);
+        for (i, bad) in [
+            (1, "甲乙之甲乙"),
+            (2, "先祖稀有神符"),
+            (6, "一·甲乙之戊己"),
+            (6, "一··甲乙之丙丁"),
+            (8, "甲乙(3/2)"),
+        ] {
+            let saved = std::mem::replace(&mut card[i].text, bad.into());
+            assert!(read(&card).is_none(), "{bad}");
+            card[i].text = saved;
+        }
+    }
+
+    #[test]
+    fn wrapped_set_title_requires_its_last_character_on_the_same_card() {
+        let mut card = members();
+        card[0].rect.y = 0;
+        card[1].rect.y = 63;
+        card[1].text = "甲乙之丙".into();
+        card.insert(2, lines(&[(50, 103, "丁8")]).remove(0));
+        assert_eq!(read(&card).unwrap().name, "甲乙之丙丁");
+        card[2].rect.x += 535;
+        assert!(read(&card).is_none());
+        card[2].rect.x -= 535;
+        card[2].text = "戊8".into();
+        assert!(read(&card).is_none());
+    }
+
+    #[test]
+    fn unique_charm_needs_a_title_and_a_distinct_quality_line() {
+        let mut card = lines(&[
+            (50, 100, "甲乙神像"),
+            (50, 150, "暗金神符"),
+            (50, 185, "850物品强度"),
+        ]);
+        let r = read(&card).unwrap();
+        assert_eq!(r.name, "甲乙神像");
+        assert_eq!(r.detail, "暗金神符");
+        for name in ["暗金神符", "神符", "套装神符", "甲乙神像8", "甲"] {
+            card[0].text = name.into();
+            assert!(read(&card).is_none(), "{name}");
+        }
+        card[0].text = "甲乙神像".into();
+        card[1].rect.x += 500;
+        assert!(read(&card).is_none());
+    }
+
     #[test]
     fn corroborate_the_membership_without_guessing_from_the_list() {
         let card = members();
@@ -458,6 +542,9 @@ mod tests {
             ("-blue", 1728, ["卡面 · 和谐神符 · 850 · 魔法神符", charm]),
             ("-yellow", 2020, ["卡面 · 绝缘之搏斗神符 · 850 · 稀有神符", charm]),
             ("-bronze", 2266, ["已装 · 黑暗契约之斐尔 · 372 · 套装 1/2", ""]),
+            ("-ancestral", 2083, ["已装 · 狂战士炼狱之凌塔 · 900 · 套装 5/5", ""]),
+            ("-ancestral-star", 2264, ["已装 · 狂战士炼狱之贝鲁 · 900 · 套装 5/5", ""]),
+            ("-unique", 2084, ["已装 · 血狂神像 · 850 · 暗金神符", ""]),
             ("-lock", 2266, ["", ""]),
             ("", 2088, ["", ""]),
         ] {
@@ -511,9 +598,13 @@ mod tests {
                 for (key, plan) in &plans {
                     let result = finish(&job, &lines, plan).unwrap().unwrap();
                     let view = &result.views[0];
-                    let hit = is_seal && matches!(key.as_str(), "25Ks-4" | "25xA-1" | "25xz-1");
+                    let hit = match suffix {
+                        "-ancestral" => plan.charms.iter().any(|(n, _)| n == "狂战士炼狱之凌塔"),
+                        "-unique" => plan.charms.iter().any(|(n, _)| n == "血狂神像"),
+                        _ => is_seal && matches!(key.as_str(), "25Ks-4" | "25xA-1" | "25xz-1"),
+                    };
                     hits += usize::from(hit);
-                    let tail = if hit { " · 攻略同类" } else { "" };
+                    let tail = if !hit { "" } else if is_seal { " · 攻略同类" } else { " · 攻略同名" };
                     assert_eq!(
                         view.talisman_summary.as_deref().unwrap(),
                         format!("{}{tail}", expected[i]),
@@ -521,7 +612,7 @@ mod tests {
                     );
                     assert_eq!(view.rows.len(), usize::from(hit));
                     if hit {
-                        assert_eq!(view.rows[0].y, reading.role_rect.y);
+                        assert_eq!(view.rows[0].y, if is_seal { reading.role_rect.y } else { reading.title_rect.y });
                     }
                     assert!(!view.missing_is_known());
                     assert!(view.item_power().is_none());
@@ -542,22 +633,26 @@ mod tests {
                         }
                     }
                 }
-                assert_eq!(hits, if is_seal { 3 } else { 0 });
+                assert_eq!(hits, if is_seal || matches!(suffix, "-ancestral" | "-unique") { 3 } else { 0 });
                 if plain_charm(&reading.role) {
                     // Even a synthetic matching name must never mark a plain charm.
                     let plan = &mut plans[0].1;
-                    plan.charms.push(reading.name.clone());
+                    plan.charms.push((reading.name.clone(), Some("Set".into())));
                     let found = finish(&job, &lines, plan).unwrap().unwrap();
                     plan.charms.pop();
                     let v = &found.views[0];
                     assert!(v.rows.is_empty());
                     assert_eq!(v.talisman_summary.as_deref(), Some(expected[i]));
                 } else if !is_seal {
-                    // None of the real selections ask for these set members.
                     let plan = &mut plans[0].1;
-                    plan.charms.push(reading.name.clone());
+                    let saved = std::mem::take(&mut plan.charms);
+                    let quality = if suffix == "-unique" { "Unique" } else { "Set" };
+                    let other = if quality == "Set" { "Unique" } else { "Set" };
+                    plan.charms.push((reading.name.clone(), Some(other.into())));
+                    assert!(finish(&job, &lines, plan).unwrap().unwrap().views[0].rows.is_empty());
+                    plan.charms[0].1 = Some(quality.into());
                     let found = finish(&job, &lines, plan).unwrap().unwrap();
-                    plan.charms.pop();
+                    plan.charms = saved;
                     let v = &found.views[0];
                     assert_eq!(v.rows.len(), 1);
                     assert!(v.talisman_summary.as_deref().unwrap().ends_with("攻略同名"));

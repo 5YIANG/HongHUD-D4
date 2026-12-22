@@ -15,7 +15,18 @@ fn overlaps(r: RectI, s: RectI) -> bool {
     r.x < s.x + s.w && r.x + r.w > s.x && r.y < s.y + s.h && r.y + r.h > s.y
 }
 
+pub(super) fn covered(rim: IconRim, rect: RectI) -> bool {
+    rim.x + rim.rx >= rect.x as f32
+        && rim.x - rim.rx <= (rect.x + rect.w) as f32
+        && rim.y + rim.ry >= rect.y as f32
+        && rim.y - rim.ry <= (rect.y + rect.h) as f32
+}
+
 impl Captions {
+    pub(super) fn reserve(&mut self, rect: RectI) {
+        self.occupied.push(rect);
+    }
+
     pub(super) fn new(
         build: &BuildData,
         index: usize,
@@ -178,6 +189,109 @@ impl Captions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captured_drawer_hides_rims_and_titles_then_restores_them() {
+        use windows::Win32::Graphics::Gdi::GetPixel;
+        let build = BuildData::load(std::path::Path::new("../../data/build_25BM.json")).unwrap();
+        let mut layer = Direct2DOverlay::layer(
+            2560,
+            1440,
+            build.variants.iter().map(|v| v.name.clone()).collect(),
+        )
+        .unwrap();
+        let target = WindowTarget {
+            hwnd: layer.hwnd,
+            left: -30000,
+            top: -30000,
+            width: 2560,
+            height: 1440,
+        };
+        // Same tree pose before and after expanding the game control. The crop
+        // includes the underlying square and circle and excludes player details.
+        let pose = MatchResult {
+            locked: true,
+            scale: 0.88656,
+            tx: 156.5365,
+            ty: -241.0604,
+            view: ViewKind::Fullscreen,
+            ..Default::default()
+        };
+        for (state, open) in [("closed", false), ("open", true), ("closed", false)] {
+            let mut frame = image::RgbaImage::new(2560, 1440);
+            let mut crop = image::open(format!(
+                "../../test/fixtures/class/skill-drawer-{state}.png"
+            ))
+            .unwrap()
+            .into_rgba8();
+            for pixel in crop.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            image::imageops::replace(&mut frame, &crop, 1140, 1060);
+            assert!(layer.render(
+                &build,
+                &pose,
+                target,
+                Some(frame.as_raw()),
+                None,
+                None,
+                None,
+                [None, None],
+                Feedback::default(),
+                None
+            ));
+            for id in [396, 663] {
+                let node = layer.rim_records.iter().find(|r| r.id == id).unwrap();
+                assert_eq!(
+                    (node.visible, node.rim.is_some()),
+                    (!open, !open),
+                    "{id}: {state}"
+                );
+            }
+            let painted = |top, bottom| {
+                (top..bottom)
+                    .any(|y| (1140..1360).any(|x| unsafe { GetPixel(layer.mem_dc, x, y).0 != 0 }))
+            };
+            assert_eq!(painted(1140, 1199), !open, "title and circle: {state}");
+            assert_eq!(painted(1200, 1260), !open, "skill: {state}");
+        }
+        layer.set_window_active(false);
+    }
+
+    #[test]
+    fn drawer_protects_icons_and_adjacent_captions() {
+        let drawer = RectI {
+            x: 935,
+            y: 1064,
+            w: 690,
+            h: 304,
+        };
+        let mut c = Captions {
+            clip: RectI {
+                x: 0,
+                y: 0,
+                w: 2560,
+                h: 1440,
+            },
+            occupied: vec![],
+            min_radius: 32.,
+        };
+        c.reserve(drawer);
+        assert!(covered(
+            RimShape::Square.nominal_rim(1221., 1231., 0.89),
+            drawer
+        ));
+        assert!(covered(
+            RimShape::Circle.nominal_rim(1287., 1175., 0.89),
+            drawer
+        ));
+        let outside = RimShape::Square.nominal_rim(1127., 720., 0.89);
+        assert!(!covered(outside, drawer));
+        assert!(!overlaps(c.place(outside, 140, 25).unwrap(), drawer));
+        assert!(c
+            .place(RimShape::Square.nominal_rim(1221., 1231., 0.89), 140, 25)
+            .is_none());
+    }
 
     #[test]
     fn captions_never_crop_or_share_the_same_space() {

@@ -1,6 +1,8 @@
 //! Manual replay at 30 ms per readable frame. No WGC, fade-in, drawing or
 //! network. Run each split in its own release test process for a cold start.
 use super::*;
+
+mod runtime_replay;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};

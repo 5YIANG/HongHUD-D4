@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 pub(crate) mod identity;
 
 pub(crate) mod assignment;
+pub(crate) mod drawer;
 
 fn number(v: &Value) -> Option<u32> {
     u32::try_from(v.as_u64()?).ok()

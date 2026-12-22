@@ -4,7 +4,9 @@ use crate::{build_data::BuildData, paragon::Frame};
 
 pub(crate) struct Plan {
     pub(crate) seal: Option<String>,
-    pub(crate) charms: Vec<String>,
+    // Keep the catalog quality next to the name. A shared icon or title
+    // cannot establish that a different quality is the requested charm.
+    pub(crate) charms: Vec<(String, Option<String>)>,
     groups: String,
     pub(crate) partial: bool,
 }
@@ -37,7 +39,9 @@ impl Plan {
                 plan.seal = Some(name.to_owned());
                 continue;
             }
-            plan.charms.push(name.to_owned());
+            let quality = item.definition["quality"].as_str();
+            plan.partial |= quality.is_none();
+            plan.charms.push((name.to_owned(), quality.map(str::to_owned)));
             // Group by the catalog key, including duplicate requests for
             // one set. Keep distinct shared-icon uniques under their names.
             let (key, label) = if let Some(set) = item.item_set {
@@ -69,7 +73,7 @@ impl Plan {
     }
 
     pub(crate) fn read(&self, frame: &Frame<'_>) -> Option<View> {
-        if !page(frame) {
+        if !page(frame, tab(frame)) {
             return None;
         }
         let mut locks = 0;
@@ -245,23 +249,44 @@ pub(crate) fn tab(frame: &Frame<'_>) -> bool {
         )
 }
 
-pub(crate) fn page(frame: &Frame<'_>) -> bool {
-    // A tall charm card can cover the crown. A short seal comparison at
-    // the right covers the tab instead. Require 角色 plus two independent
-    // landmarks. None of these depend on which sockets are locked.
-    if !native(frame)
-        || !mask(
-            frame,
-            (1686, 26),
-            (3, 3),
-            pale,
-            &[0x9292969697de7c0c, 0xf80808282c48f810],
-            4,
-        )
-    {
+fn bronze([r, g, b]: [u8; 3]) -> bool {
+    r >= 62 && g >= 42 && g < r && 100 * u16::from(b) <= 74 * u16::from(g)
+}
+
+pub(crate) fn page(frame: &Frame<'_>, selected: bool) -> bool {
+    if !native(frame) {
         return false;
     }
-    let selected = tab(frame);
+    let title = mask(
+        frame,
+        (1686, 26),
+        (3, 3),
+        pale,
+        &[0x9292969697de7c0c, 0xf80808282c48f810],
+        4,
+    );
+    let fin = || mask(
+        frame,
+        (2350, 381),
+        (4, 8),
+        bronze,
+        &[0x080cfff7720c0100, 0x207c3f0300400000],
+        4,
+    );
+    if !title {
+        // A full-height equipped card covers both 角色 and the crown.
+        // Require the selected tab and two separate bronze ornaments,
+        // independent of the items, glow and locks on the wheel.
+        return selected && fin() && mask(
+            frame,
+            (2278, 838),
+            (5, 6),
+            bronze,
+            &[0xc5ee010000000000, 0x030f1e3040000000],
+            4,
+        );
+    }
+    // With 角色 visible a bag comparison can cover either tab or crown.
     let crown = mask(
         frame,
         (2010, 193),
@@ -273,15 +298,7 @@ pub(crate) fn page(frame: &Frame<'_>) -> bool {
     if selected == crown {
         return selected;
     }
-    // The bronze fin at three o'clock never overlaps an item or its lock.
-    mask(
-        frame,
-        (2350, 381),
-        (4, 8),
-        |[r, g, b]| r >= 62 && g >= 42 && g < r && 100 * u16::from(b) <= 74 * u16::from(g),
-        &[0x080cfff7720c0100, 0x207c3f0300400000],
-        4,
-    )
+    fin()
 }
 
 #[cfg(test)]

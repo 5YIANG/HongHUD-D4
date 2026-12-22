@@ -128,6 +128,21 @@ impl Cache {
         self.recent
             .truncate(keep.saturating_sub(usize::from(self.card.is_some())));
     }
+    // Only a verified republication of the same guide, variant and core labels
+    // may keep the painted card. Never accept a pending reply from the old file.
+    fn republish(&mut self, previous: u64, next: u64, variant: usize) {
+        let Some(key) = self.key.as_mut() else { return };
+        if previous == next || (key.0, key.1) != (previous, variant) {
+            return;
+        }
+        key.0 = next;
+        self.pending = None;
+        self.checked = None;
+        for entry in self.card.iter_mut().chain(&mut self.recent) {
+            entry.key.0 = next;
+        }
+    }
+
     fn select(&mut self, key: Key) -> bool {
         let redraw = self.card.is_some();
         self.pending = None;
@@ -243,6 +258,10 @@ pub(super) fn target_bounds(
 }
 
 impl Direct2DOverlay {
+    pub(crate) fn republish_target_cards(&mut self, previous: u64, next: u64) {
+        self.target_card.republish(previous, next, self.variant_idx);
+    }
+
     pub(super) fn loading_first_card(&self, view: &AffixView) -> bool {
         let cache = &self.target_card;
         view.rune_summary.is_none() && view.talisman_summary.is_none()
@@ -534,6 +553,34 @@ mod tests {
         "rows":[{"kind":"title","icon":"","core":false,"crit":false,"seal":false,"label":"","roll":"","runs":[["","重击威能"]]}]
     })).unwrap()
     }
+    #[test]
+    fn same_selection_keeps_painted_slots_and_rejects_late_files() {
+        let mut atlas = Atlas::default();
+        let mut cache = Cache::default();
+        for i in 0..2 {
+            let key = (8, 2, i);
+            cache.select(key);
+            cache.card = Some(Entry::new(key, SystemTime::UNIX_EPOCH, atlas.read(&spec(i), key).unwrap()));
+        }
+        let generations = [cache.card.as_ref().unwrap().generation, cache.recent[0].generation];
+        let (tx, rx) = mpsc::channel();
+        cache.pending = Some(rx);
+        cache.placement.set(Some(RectI { x: 12, y: 45, w: 128, h: 256 }));
+        cache.republish(7, 9, 2);
+        cache.republish(8, 9, 0);
+        assert_eq!(cache.key, Some((8, 2, 1)));
+        cache.republish(8, 9, 2);
+        assert!(tx.send(None).is_err());
+        assert_eq!(cache.placement.get().unwrap().x, 12);
+        assert_eq!(cache.key, Some((9, 2, 1)));
+        assert_eq!(cache.card.as_ref().unwrap().generation, generations[0]);
+        assert!(atlas.read(&spec(1), (9, 2, 1)).is_none());
+        assert!(cache.select((9, 2, 0)));
+        assert_eq!(cache.card.as_ref().unwrap().generation, generations[1]);
+        assert!(cache.select((10, 2, 0)));
+        assert!(cache.card.is_none() && cache.recent.is_empty());
+    }
+
     #[test]
     fn native_cards_reject_stale_results_and_bound_cache() {
         let mut atlas = Atlas::default();

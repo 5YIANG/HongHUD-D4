@@ -1150,22 +1150,25 @@ function runtime(s) {
   if (!build) return;
   if (build.variants[s.variant] && variantIndex !== s.variant) selected(s.variant);
   $('recover').hidden = true;
-  $('visibility').textContent = s.visible ? '高亮已开启' : '高亮已隐藏';
+  const unavailable = !s.visible && s.visibility_requested === true;
+  $('visibility').textContent = s.visible ? '高亮已开启' : unavailable ? '高亮暂不可用' : '高亮已隐藏';
   $('highlight').dataset.on = String(s.visible === true);
   $('last-match').textContent = states[s.last_match]?.[1] || '等待首次游戏内识别';
   let [tone, label] = states[s.state] || ['neutral','等待识别游戏画面'];
   if (s.state === stateId.ClassMismatch) {
     tone = 'error';
     label = '职业不符 · 当前' + (classes[s.game_class] || '角色') + ' / 配装' + (classes[build.class] || build.class);
+  } else if (unavailable) {
+    label = '当前方案没有可用指引，请切换方案';
   } else if (!s.visible && s.state === stateId.Idle) {
     label = '识别已暂停 · 按 F9 恢复';
   }
-  if (s.state === stateId.WaitingGame && s.last_problem) label += ' · 刚才在游戏中：' + s.last_problem;
+  if (!unavailable && s.state === stateId.WaitingGame && s.last_problem) label += ' · 刚才在游戏中：' + s.last_problem;
   if (s.error || (s.state !== stateId.WaitingGame && s.visible && s.affix_issue)) {
     tone = 'error';
     label = s.error || s.affix_issue;
   }
-  guidanceStatus = !s.visible ? '高亮已隐藏，按 F9 恢复。' : tone === 'error' ? label : '';
+  guidanceStatus = tone === 'error' || unavailable ? label : !s.visible ? '高亮已隐藏，按 F9 恢复。' : '';
   if (s.state === stateId.WaitingParagonClass) guidanceStatus = label;
   // The footer only adds the previous match when it says something new.
   $('history').hidden = !states[s.last_match] || states[s.last_match][1] === label;
