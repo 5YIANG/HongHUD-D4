@@ -32,7 +32,7 @@
    git push -u origin HEAD
    ```
 
-5. 在 GitHub 点击 **Compare & pull request**，确认目标为 `HongHUD/HongHUD-D4:main`。一个 PR 聚焦一个问题。按模板填写验证结果和权利转让确认。继续修改时推送到同一分支即可。
+5. 在 GitHub 点击 **Compare & pull request**，确认目标为 `HongHUD/HongHUD-D4:main`。一个 PR 聚焦一个问题。按模板填写验证结果、风险和兼容性说明。提交前请阅读下方的[贡献权利转让条款](#贡献权利转让)。继续修改时推送到同一分支即可。
 
 ## 如何验证
 
@@ -59,8 +59,8 @@ cargo test --locked --manifest-path src/overlay/Cargo.toml --bin HongHUD-Overlay
 
 ## 贡献权利转让
 
-请先阅读[《贡献权利转让协议》v1.0](CONTRIBUTION-AGREEMENT.md)。**勾选意味着无偿转让本人原创贡献的可转让著作财产权，原作者可商用、闭源发行、许可和转让。你保留署名权。** 公众使用条件见 [LICENSE](LICENSE)，第三方声明见 [NOTICE.md](NOTICE.md)。
+**提交 PR 即表示你已阅读并同意[《贡献权利转让协议》v1.1](CONTRIBUTION-AGREEMENT.md)，将本人原创贡献的全部可转让著作财产权无偿转让给项目原作者，原作者可商用、闭源发行、许可和转让。你保留署名权。** 公众使用条件见 [LICENSE](LICENSE)，第三方声明见 [NOTICE.md](NOTICE.md)。
 
-- **个人贡献**　提交 PR 时由本人勾选一次即可，涵盖你在同一 PR 后续追加的原创内容。无需另发签署评论。
+- **个人贡献**　使用本人账号提交 PR 即可，无需另行勾选或留言确认。协议也涵盖你随后主动追加到同一 PR 的原创内容。如不同意或不确定权属，请勿提交 PR，可通过 Issue 参与讨论。
 - **多人或职务贡献**　列出共同作者及第三方内容的来源和许可。其他权利人的部分须另有书面转让或授权依据，请通过非公开渠道提供证明。不要在公开 PR 中上传内部文件或个人证件。
-- **维护者审核**　合并前人工核对提交人本人的勾选记录、最终差异及权属。缺少确认、出现新权利人而无书面依据或权属不清时，暂不合并。不得代勾。自动测试不检查该声明。
+- **维护者审核**　合并前核对提交账号、提交时适用的协议版本、最终差异及权属。在主分支公布 v1.1 前提交的 PR 仍按提交时的协议核对确认记录（参见 [v1.0](https://github.com/HongHUD/HongHUD-D4/blob/a2afcc5c11a116835f611f0c08df0a405efc8365/CONTRIBUTION-AGREEMENT.md)）。缺少所需确认或书面授权、权属不清时，暂不合并。

@@ -85,7 +85,7 @@ cargo test --locked --release --manifest-path src/overlay/Cargo.toml --bin HongH
 
 欢迎通过 Fork 提交改动，无需加入组织。请先阅读[贡献指南](CONTRIBUTING.md)，从最新主线创建独立分支，向本仓库的 `main` 提交 PR。
 
-外部贡献者请在 PR 模板中勾选[《贡献权利转让协议》](CONTRIBUTION-AGREEMENT.md)。你将本人原创贡献中可转让的著作财产权无偿转让给项目原作者，保留署名权。项目未来可能提供收费或闭源版本。公众仍按 [LICENSE](LICENSE) 使用源码。
+**提交 PR 即表示你已阅读并同意[《贡献权利转让协议》v1.1](CONTRIBUTION-AGREEMENT.md)。**你将本人原创贡献中可转让的著作财产权无偿转让给项目原作者，保留署名权。项目未来可能提供收费或闭源版本。公众仍按 [LICENSE](LICENSE) 使用源码。
 
 所有改动均需经过 PR。检查通过后，等待负责人 @hongge-ai 明确同意当前版本，再使用 **Squash and merge**。发布版本另需创建标签并审批[发布流程](docs/server-updates.md)。
 
