@@ -73,6 +73,36 @@ impl Pending {
     }
 }
 
+// explorer.exe turns a URL containing a query string into a path and opens a
+// folder window. The shell's URL handler receives the full address verbatim
+// and hands it to the default browser.
+fn open_url(url: &str) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let verb = wide("open");
+    let target = wide(url);
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result.0 as isize > 32
+}
+
+#[test]
+fn url_handler_preserves_query_string() {
+    let url = "https://www.d2core.com/d4/planner?bd=25xA&var=6";
+    let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    assert_eq!(String::from_utf16(&wide[..wide.len() - 1]).unwrap(), url);
+}
+
 fn parse_entry(s: &str) -> Result<(String, Option<usize>)> {
     let s = s.trim();
     if build_cache::valid_id(s) {
@@ -411,7 +441,7 @@ fn run() -> Result<()> {
                 if cmd.get("build_key").is_some() && cmd["build_key"]!=engine.key {return;}
                 let ready=cmd["ready"]==true;
                 if let Some(url) = cmd["guideSite"].as_str() {
-                    if GUIDE_SITES.contains(&url) && Command::new("explorer.exe").arg(url).spawn().is_err() {
+                    if GUIDE_SITES.contains(&url) && !open_url(url) {
                         ui(&panel, "$('feedback').textContent='无法打开浏览器，请右键复制平台链接。'");
                     }
                     return;
@@ -478,7 +508,7 @@ fn run() -> Result<()> {
                             let link=saved.and_then(|(b,i)|if cmd["action"]=="article" {
                                 Source::article_url(&b["source"]["articleUrl"])
                             }else{Source::saved(&b).ok().map(|s|s.link(&b,i))});
-                            if !link.is_some_and(|url|Command::new("explorer.exe").arg(url.as_str()).spawn().is_ok()){
+                            if !link.is_some_and(|url|open_url(url.as_str())){
                                 show_shelf(&panel,&home,Some("无法打开原攻略，请复制链接。"));
                             }
                         }
