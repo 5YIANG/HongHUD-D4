@@ -13,7 +13,7 @@
 
 - [用带注释的 Tag 发布 Windows 便携版](release-highlights.md)
 
-- [游戏数据建模](game-data.md)
+- [游戏数据建模](game-data.md) · [技能树分类图标](game-data.md#技能树分类图标)
 - [调谐棱柱图标与词缀池核验](prisms.md)
 
 - [双端共享源码和构建依赖](../src/shared/README.md)

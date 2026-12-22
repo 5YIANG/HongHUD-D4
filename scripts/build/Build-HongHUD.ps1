@@ -21,10 +21,28 @@ if (!$Version) {
 }
 $catalogPath = "$root/$($layout.Catalog)"
 # A stale development copy must never stand in for a missing source asset.
-$requiredAssets = @('ocr/tiny_det.onnx','ocr/tiny_rec.onnx','ocr/tiny_dict.txt','ocr/LICENSE-APACHE',
-    'hub_basic.webp','hub_core.webp','hub_defensive.webp','hub_brawling.webp','hub_weapon_mastery.webp','hub_ultimate.webp')
+$requiredAssets = @('ocr/tiny_det.onnx','ocr/tiny_rec.onnx','ocr/tiny_dict.txt','ocr/LICENSE-APACHE')
+$hubNames = @('hub_basic.webp','hub_core.webp','hub_defensive.webp','hub_brawling.webp','hub_weapon_mastery.webp','hub_ultimate.webp')
 foreach ($name in $requiredAssets) {
     if (!(Test-Path -LiteralPath "$root/data/assets/$name" -PathType Leaf)) { throw "Missing required asset: $name" }
+}
+$catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$iconIds = @($catalog.icons.PSObject.Properties | ForEach-Object Value | Sort-Object -Unique)
+if (!$iconIds.Count) { throw 'Missing skill category icons in catalog' }
+$skillIcons = foreach ($name in $hubNames + @($iconIds | ForEach-Object { "$_.webp" })) {
+    if ($name -notin $hubNames -and $name -cnotmatch '^[0-9]+[.]webp$') { throw "Invalid skill icon: $name" }
+    $file = Join-Path $root "data/assets/$name"
+    # The launcher may target a checkout predating bundled numeric frames.
+    if ($DevelopmentRoot -and $name -notin $hubNames -and !(Test-Path -LiteralPath $file -PathType Leaf)) {
+        $file = Join-Path $PSScriptRoot "../../data/assets/$name"
+    }
+    if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing skill icon: $name" }
+    $bytes = [IO.File]::ReadAllBytes($file)
+    if ($bytes.Length -lt 20 -or [Text.Encoding]::ASCII.GetString($bytes,0,4) -cne 'RIFF' -or
+        [Text.Encoding]::ASCII.GetString($bytes,8,4) -cne 'WEBP' -or [BitConverter]::ToUInt32($bytes,4) -ne ($bytes.Length - 8)) {
+        throw "Invalid WebP: $name"
+    }
+    $file
 }
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist ('stage-' + [guid]::NewGuid().ToString('N'))
@@ -85,7 +103,8 @@ if ($DevelopmentRoot) {
         $PSCommandPath, "$PSScriptRoot/Move-StaleDevAssets.ps1", "$out/HongHUD-D4.exe", "$out/HongHUD-Overlay.exe",
         "$root/$($layout.Desktop)/Cargo.lock", $catalogPath,
         "$root/docs/player-guide.md", "$root/brand/honghud-preview.png", "$root/LICENSE", "$root/NOTICE.md"
-        Get-ChildItem "$root/data/assets","$root/data/hellwyrm" -File -Recurse | ForEach-Object FullName
+        $skillIcons
+        Get-ChildItem "$root/data/assets/ocr","$root/data/hellwyrm" -File -Recurse | ForEach-Object FullName
     )
     function Get-DevFingerprint {
         $files = @($inputs) + @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object FullName)
@@ -157,23 +176,7 @@ $prepare = Start-Process -FilePath "$bin/HongHUD-Overlay.exe" -WindowStyle Hidde
 if ($prepare.ExitCode -ne 0) { throw 'Could not prepare map indexes' }
 & "$PSScriptRoot/Test-HellwyrmPayload.ps1" -Stage $stage
 Copy-Item "$root/data/assets/ocr" $assets -Recurse -Force
-Copy-Item "$root/data/assets/hub_*.webp" $assets
-$icons=Get-Content $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$hubCache=New-Item -ItemType Directory -Force "$Cache/hub-images"
-$iconIds = @($icons.icons.PSObject.Properties | ForEach-Object Value | Sort-Object -Unique)
-foreach($id in $iconIds) {
-    $bundled=Join-Path "$root/data/assets" "$id.webp"
-    if(Test-Path -LiteralPath $bundled){Copy-Item $bundled $assets;continue}
-    $path=Join-Path $hubCache "$id.webp"
-    if (!(Test-Path $path)) {
-        curl.exe -fsSL --retry 2 --max-time 25 "https://cloudstorage.d2core.com/data_img/d4/ui/skill/$id.webp" -o "$path.pending"
-        if ($LASTEXITCODE) {throw "Cannot fetch class icon $id"}
-        Move-Item -LiteralPath "$path.pending" -Destination $path -Force
-    }
-    $header=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path),0,12)
-    if (!$header.StartsWith('RIFF') -or !$header.EndsWith('WEBP')) {throw "Invalid WebP $id"}
-    Copy-Item $path $assets
-}
+foreach ($file in $skillIcons) { Copy-Item -LiteralPath $file -Destination $assets -Force }
 [void](New-Item -ItemType Directory -Force "$stage/brand")
 Copy-Item "$root/brand/honghud-preview.png" "$stage/brand"
 Copy-Item "$root/LICENSE" $stage

@@ -28,3 +28,11 @@ InfinityBuilds 的「破碎的誓言」保留 `2HPolearm_Unique_Generic_001`（2
 - 从目标客户端的 CoreTOC 按组和原始名称核对 ID。以已有面板物品目录、导入目录和真实攻略覆盖的物品与词缀为范围，读取 Item 到 ItemType 的引用和 ItemType 的允许槽位。升级版本先复核字段布局，再更新版本号和引用表。
 - 区分平台别名和真实子类型。暗黑核的 `DruidOffhand` 对应 `OffHandTotem`。`Crossbow` 和 `Crossbow2H` 在游戏中是不同记录，即使界面都显示为“弩”，也要保留不同的 SNO。
 - 先运行 `cargo test --locked --manifest-path src/overlay/Cargo.toml build_data::equipment`。有离线攻略时，设置 `D4_IMPORT_REPLAY` 和独立的 `D4_IMPORT_EXPORT`，运行桌面端的 `public_plans_round_trip_through_desktop_selection`，再运行悬浮层的 `exported_effects_follow_every_original_slot` 和 `recipes_are_candidates_only_for_the_current_class_and_item`。这些回放用例需传入 `-- --ignored`。
+
+## 技能树分类图标
+
+8 个职业的 6 个分类槽位共用 23 个帧。客户端 3.3.1.74542 的 Texture（组 44）记录 `2DUI_SkillCategoryIcon`（SNO 1305010）包含这些帧。`src/shared/catalog.json` 的 `icons` 按职业保存帧 ID 和已有槽位顺序。帧 ID 不是纹理 SNO。按原始尺寸和 RGBA 保存无损 WebP，保留非正方形帧。旧版无分类 ID 的野蛮人方案仍使用 6 个 `hub_*.webp` 别名。
+
+- 普通构建从 `data/assets/` 读取，缺失或文件头损坏时在编译前报错。开发启动器针对旧工作区缺失的数字帧可使用启动器所在仓库的同 ID 文件。无需安装游戏或下载图标。
+- 复核时安装 Python 3.10+ 和 Pillow，运行 `python scripts/assets/build-skill-icons.py --client "<游戏目录>"`。默认对照客户端逐像素检查。仅在确认版本和帧映射后加 `--write` 更新，再运行 `node --test test/integration/skill-icons.test.cjs` 和悬浮层 `matcher::tests`。
+- 攻略平台负责提供配装选择、组合和变体。新增静态游戏数据优先从对应版本客户端生成，平台别名只在导入层解释。目前暗黑核导入仍会读取平台的技能树、巅峰、词缀等目录，部分本地导入表也使用平台快照。迁移这些目录时需要逐项核对客户端引用与平台键，不能把平台编号直接当成 SNO。
