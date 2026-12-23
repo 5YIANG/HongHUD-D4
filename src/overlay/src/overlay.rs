@@ -39,8 +39,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, VK_1, VK_2, VK_3, VK_4, VK_5,
-    MOD_NOREPEAT, VK_F10, VK_F8, VK_F9,
+    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT, VK_F10, VK_F8, VK_F9,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -84,7 +83,6 @@ mod assignment_replay;
 const HK_TOGGLE: i32 = 1;
 const HK_QUIT: i32 = 2;
 const HK_AFFIX_DETAILS: i32 = 3;
-const HK_VAR_BASE: i32 = 10;
 const WM_TRAYICON: u32 = WM_APP + 1;
 const TRAY_ID: u32 = 1001;
 const MENU_TOGGLE: u32 = 2001;
@@ -687,10 +685,6 @@ impl Direct2DOverlay {
             let _ = RegisterHotKey(hwnd, HK_AFFIX_DETAILS, MOD_NOREPEAT, VK_F8.0 as u32);
             let _ = RegisterHotKey(hwnd, HK_TOGGLE, MOD_NOREPEAT, VK_F9.0 as u32);
             let _ = RegisterHotKey(hwnd, HK_QUIT, HOT_KEY_MODIFIERS(0), VK_F10.0 as u32);
-            let vks = [VK_1, VK_2, VK_3, VK_4, VK_5];
-            for (i, vk) in vks.iter().enumerate() {
-                let _ = RegisterHotKey(hwnd, HK_VAR_BASE + i as i32, MOD_ALT, vk.0 as u32);
-            }
 
             // Add Windows System Tray Icon
             let mut nid = NOTIFYICONDATAW {
@@ -958,9 +952,6 @@ impl Direct2DOverlay {
                     } else if id == HK_TOGGLE {
                         self.visibility.toggle();
                         changed = true;
-                    } else if id >= HK_VAR_BASE && id < HK_VAR_BASE + self.num_variants as i32 {
-                        self.variant_idx = (id - HK_VAR_BASE) as usize;
-                        changed = true;
                     }
                 } else if msg.message == WM_TRAYICON && (msg.lParam.0 as u32) == WM_RBUTTONUP {
                     match self.show_tray_menu() {
@@ -995,7 +986,7 @@ impl Direct2DOverlay {
                 } else {
                     MF_UNCHECKED
                 };
-            let wide: Vec<u16> = format!("{} (Alt+{})\0", name, i + 1)
+            let wide: Vec<u16> = format!("{}\0", name)
                 .encode_utf16()
                 .collect();
             let _ = AppendMenuW(
@@ -2061,9 +2052,6 @@ impl Drop for Direct2DOverlay {
             let _ = UnregisterHotKey(self.hwnd, HK_TOGGLE);
             let _ = UnregisterHotKey(self.hwnd, HK_AFFIX_DETAILS);
             let _ = UnregisterHotKey(self.hwnd, HK_QUIT);
-            for i in 0..5 {
-                let _ = UnregisterHotKey(self.hwnd, HK_VAR_BASE + i as i32);
-            }
             let _ = DestroyWindow(self.hwnd);
             let _ = DeleteDC(self.mem_dc);
             let _ = DeleteObject(self.bitmap);

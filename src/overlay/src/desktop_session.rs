@@ -437,7 +437,7 @@ mod tests {
         session.next_poll = Instant::now();
         let mut recovered = session.poll().unwrap();
         assert!(!session.read_failed);
-        // Alt+2 selected the second variant without rewriting selection.json.
+        // The overlay selected the second variant without rewriting selection.json.
         assert!(!recovered.prepare_update(&first.build, &first.build_key, first.revision, 1).unwrap());
         assert_eq!(recovered.variant, 1);
         visibility.apply_selection(recovered.visible);
